@@ -34,6 +34,7 @@ function mapSettings(row: Record<string, unknown>): GuildQuakeSettings {
     enabled: Number(row.enabled) === 1,
     channelId: toNullableString(row.channel_id),
     thresholdIntensity: Number(row.threshold_intensity ?? 0),
+    notifyShaking: Number(row.notify_shaking) === 1,
     imageMode: "yahoo_best_effort",
     updatedAt: Number(row.updated_at)
   };
@@ -103,18 +104,27 @@ export class GuildSettingsRepository {
 
   async save(settings: GuildQuakeSettings): Promise<void> {
     await this.db.run(
-      `INSERT INTO guild_quake_settings (guild_id, enabled, channel_id, threshold_intensity, image_mode, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO guild_quake_settings (
+        guild_id,
+        enabled,
+        channel_id,
+        threshold_intensity,
+        notify_shaking,
+        image_mode,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(guild_id) DO UPDATE SET
         enabled = excluded.enabled,
         channel_id = excluded.channel_id,
         threshold_intensity = excluded.threshold_intensity,
+        notify_shaking = excluded.notify_shaking,
         image_mode = excluded.image_mode,
         updated_at = excluded.updated_at`,
       settings.guildId,
       settings.enabled ? 1 : 0,
       settings.channelId,
       settings.thresholdIntensity,
+      settings.notifyShaking ? 1 : 0,
       settings.imageMode,
       settings.updatedAt
     );

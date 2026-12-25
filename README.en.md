@@ -26,6 +26,8 @@ A Discord bot for earthquake alerts in Japan. It posts one message per earthquak
 
 Weak earthquakes are often not detected from user reports. In that case, the JMA announcement is the first notification.
 
+Shaking alerts are sent before any intensity is known, so the minimum intensity setting does not apply to them. You can turn them off with `/quake settings`.
+
 ## Setup
 
 You need Node.js 24 or later and a bot created in the [Discord Developer Portal](https://discord.com/developers/applications).
@@ -44,6 +46,7 @@ Invite the bot with the `bot` and `applications.commands` scopes and these permi
 | Command | Description | Required permission |
 |---|---|---|
 | `/quake setup` | Send alerts to the current channel | Manage Server |
+| `/quake settings` | Set the channel, minimum intensity and shaking alerts | Manage Server |
 | `/quake disable` | Turn alerts off | Manage Server |
 | `/quake test` | Send a test alert | Manage Server |
 | `/quake status` | Show the current settings | None |

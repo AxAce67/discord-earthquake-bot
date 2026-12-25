@@ -1,46 +1,151 @@
-import { describe, expect, it, vi } from "vitest";
-import { ChannelType, PermissionsBitField, type ChatInputCommandInteraction } from "discord.js";
-import { QuakeCommandHandler } from "../src/commands/quake-command-handler.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ChannelType,
+  PermissionFlagsBits,
+  PermissionsBitField,
+  type ChatInputCommandInteraction,
+  type MessageComponentInteraction
+} from "discord.js";
+import { QuakeCommandHandler, quakeCommands } from "../src/commands/quake-command-handler.js";
+import { SettingsPanelHandler } from "../src/commands/settings-panel-handler.js";
 import { QuakeConfigService } from "../src/services/quake-config-service.js";
 import type { QuakeNotificationService } from "../src/services/quake-notification-service.js";
 import { createDatabase } from "../src/storage/database.js";
 import { GuildSettingsRepository, QuakeEventRepository } from "../src/storage/repositories.js";
+import { PANEL_IDS, buildSettingsPanel } from "../src/ui/settings-panel.js";
 
-async function run(subcommand: string, permissions: bigint) {
-  const database = await createDatabase(":memory:");
-  const config = new QuakeConfigService(new GuildSettingsRepository(database));
+const MANAGER = PermissionFlagsBits.ManageGuild;
+const BOT_PERMISSIONS =
+  PermissionFlagsBits.ViewChannel |
+  PermissionFlagsBits.SendMessages |
+  PermissionFlagsBits.EmbedLinks |
+  PermissionFlagsBits.ReadMessageHistory;
+
+describe("commands and settings panel", () => {
+  let config: QuakeConfigService;
+  let commands: QuakeCommandHandler;
+  let panel: SettingsPanelHandler;
+  let botPermissions: bigint;
   const sendTestNotification = vi.fn(async () => undefined);
-  const handler = new QuakeCommandHandler(config, new QuakeEventRepository(database), {
-    sendTestNotification
-  } as unknown as QuakeNotificationService);
-  const reply = vi.fn(async (_payload: { content?: string }) => undefined);
-  await handler.handle({
-    commandName: "quake",
-    guildId: "guild",
-    channelId: "channel",
-    channel: { type: ChannelType.GuildText },
-    memberPermissions: new PermissionsBitField(permissions),
-    options: { getSubcommand: () => subcommand, getInteger: () => null },
-    reply,
-    deferReply: async () => undefined,
-    editReply: async () => undefined
-  } as unknown as ChatInputCommandInteraction);
-  return { enabled: (await config.get("guild")).enabled, sendTestNotification, content: reply.mock.calls[0]?.[0].content };
-}
 
-describe("QuakeCommandHandler permissions", () => {
-  it.each(["setup", "disable", "test"])("rejects %s without Manage Server", async (subcommand) => {
-    const result = await run(subcommand, 0n);
-    expect(result.content).toContain("サーバー管理");
-    expect(result.enabled).toBe(false);
-    expect(result.sendTestNotification).not.toHaveBeenCalled();
+  beforeEach(async () => {
+    const database = await createDatabase(":memory:");
+    config = new QuakeConfigService(new GuildSettingsRepository(database));
+    const notifications = { sendTestNotification } as unknown as QuakeNotificationService;
+    panel = new SettingsPanelHandler(config, notifications);
+    commands = new QuakeCommandHandler(config, new QuakeEventRepository(database), notifications, panel);
+    botPermissions = BOT_PERMISSIONS;
+    sendTestNotification.mockClear();
   });
 
-  it("lets a manager run setup", async () => {
-    expect((await run("setup", PermissionsBitField.Flags.ManageGuild)).enabled).toBe(true);
+  function base(permissions: bigint) {
+    const messages: string[] = [];
+    const respond = async (payload: { content?: string }) => void messages.push(payload.content ?? "");
+    const interaction = {
+      guildId: "guild",
+      channelId: "channel",
+      guild: {
+        members: { me: {} },
+        channels: {
+          fetch: async () => ({
+            type: ChannelType.GuildText,
+            permissionsFor: () => new PermissionsBitField(botPermissions)
+          })
+        }
+      },
+      memberPermissions: new PermissionsBitField(permissions),
+      inCachedGuild: () => true,
+      deferred: false,
+      reply: respond,
+      editReply: respond,
+      followUp: respond,
+      async deferReply() {
+        this.deferred = true;
+      },
+      async deferUpdate() {
+        this.deferred = true;
+      }
+    };
+    return { interaction, messages };
+  }
+
+  async function command(subcommand: string, permissions: bigint) {
+    const { interaction, messages } = base(permissions);
+    await commands.handle({
+      ...interaction,
+      commandName: "quake",
+      options: { getSubcommand: () => subcommand, getInteger: () => null }
+    } as unknown as ChatInputCommandInteraction);
+    return messages.join("\n");
+  }
+
+  async function press(customId: string, values: string[] = [], permissions = MANAGER) {
+    const { interaction, messages } = base(permissions);
+    await panel.handle({
+      ...interaction,
+      customId,
+      values,
+      isChannelSelectMenu: () => customId === PANEL_IDS.channel,
+      isStringSelectMenu: () => customId === PANEL_IDS.threshold
+    } as unknown as MessageComponentInteraction);
+    return messages.join("\n");
+  }
+
+  it.each(["setup", "settings", "disable", "test"])("rejects %s without Manage Server", async (subcommand) => {
+    expect(await command(subcommand, 0n)).toContain("サーバー管理");
+    expect((await config.get("guild")).enabled).toBe(false);
+    expect(sendTestNotification).not.toHaveBeenCalled();
   });
 
   it.each(["status", "latest"])("leaves %s open to everyone", async (subcommand) => {
-    expect((await run(subcommand, 0n)).content ?? "").not.toContain("サーバー管理");
+    expect(await command(subcommand, 0n)).not.toContain("サーバー管理");
+  });
+
+  it("sets up the channel only when the bot can post there", async () => {
+    botPermissions = PermissionFlagsBits.ViewChannel;
+    expect(await command("setup", MANAGER)).toContain("メッセージを送信");
+    expect((await config.get("guild")).enabled).toBe(false);
+
+    botPermissions = BOT_PERMISSIONS;
+    await command("setup", MANAGER);
+    expect(await config.get("guild")).toMatchObject({ enabled: true, channelId: "channel" });
+  });
+
+  it("applies each panel control", async () => {
+    await press(PANEL_IDS.channel, ["alerts"]);
+    await press(PANEL_IDS.threshold, ["40"]);
+    await press(PANEL_IDS.shaking);
+    expect(await config.get("guild")).toMatchObject({
+      enabled: true,
+      channelId: "alerts",
+      thresholdIntensity: 40,
+      notifyShaking: false
+    });
+
+    await press(PANEL_IDS.enabled);
+    await press(PANEL_IDS.channel, ["other"]);
+    expect(await config.get("guild")).toMatchObject({ enabled: false, channelId: "other" });
+    await press(PANEL_IDS.test);
+    expect(sendTestNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-checks permissions on every panel action and ignores unknown values", async () => {
+    expect(await press(PANEL_IDS.shaking, [], 0n)).toContain("サーバー管理");
+    await press(PANEL_IDS.threshold, ["33"]);
+    expect(await config.get("guild")).toMatchObject({ notifyShaking: true, thresholdIntensity: 0 });
+  });
+
+  it("does not start notifications without a usable channel", async () => {
+    expect(await press(PANEL_IDS.enabled)).toContain("先に通知先");
+    botPermissions = 0n;
+    expect(await press(PANEL_IDS.channel, ["alerts"])).toContain("権限が必要");
+    expect(await config.get("guild")).toMatchObject({ enabled: false, channelId: null });
+  });
+
+  it("builds payloads that pass Discord's validation", async () => {
+    const settings = { ...(await config.get("guild")), channelId: "123456789012345678" };
+    const { embeds, components } = buildSettingsPanel(settings);
+    expect(() => [...embeds, ...components].forEach((part) => part.toJSON())).not.toThrow();
+    expect(quakeCommands[0]?.options?.map(({ name }) => name)).toContain("settings");
   });
 });

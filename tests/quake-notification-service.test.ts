@@ -32,6 +32,7 @@ describe("QuakeNotificationService", () => {
       channelId,
       enabled: true,
       thresholdIntensity: 0,
+      notifyShaking: true,
       imageMode: "yahoo_best_effort",
       updatedAt: 1
     });
@@ -151,5 +152,18 @@ describe("QuakeNotificationService", () => {
   it("never announces something already withdrawn", async () => {
     await notify(quakeEvent({ status: "withdrawn" }));
     expect(channels.a!.send).not.toHaveBeenCalled();
+  });
+
+  it("sends shaking alerts by their own setting, whatever the threshold", async () => {
+    await settings.save({ ...(await settings.load("guild-a")), thresholdIntensity: 40 });
+    await enable("guild-b", "b");
+    await settings.save({ ...(await settings.load("guild-b")), notifyShaking: false });
+    await notify(quakeEvent({ status: "suspected", maxIntensity: null }));
+    expect(channels.a!.send).toHaveBeenCalledTimes(1);
+    expect(channels.b!.send).not.toHaveBeenCalled();
+
+    await notify(quakeEvent({ status: "detected", maxIntensity: 30 }));
+    expect(channels.a!.messages.edit).toHaveBeenCalledTimes(1);
+    expect(channels.b!.send).toHaveBeenCalledTimes(1);
   });
 });

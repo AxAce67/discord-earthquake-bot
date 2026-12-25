@@ -26,6 +26,8 @@ Discord 向けの地震通知 bot です。1 つの地震につき 1 通のメ�
 
 揺れが小さい地震は検知できないことが多く、その場合は気象庁の発表が初報になります。
 
+揺れ検知は震度が分かる前に届くため、「通知する震度」の設定に関係なく通知します。不要な場合は `/quake settings` でオフにできます。
+
 ## セットアップ
 
 Node.js 24 以上と、[Discord Developer Portal](https://discord.com/developers/applications) で作成した bot が必要です。
@@ -44,6 +46,7 @@ bot をサーバーに招待するときは、スコープに `bot` と `applica
 | コマンド | 内容 | 必要な権限 |
 |---|---|---|
 | `/quake setup` | 実行したチャンネルを通知先にする | サーバー管理 |
+| `/quake settings` | 通知先、通知する震度、揺れ検知のオン・オフを設定する | サーバー管理 |
 | `/quake disable` | 通知を無効にする | サーバー管理 |
 | `/quake test` | テスト通知を送る | サーバー管理 |
 | `/quake status` | 現在の設定を表示する | なし |

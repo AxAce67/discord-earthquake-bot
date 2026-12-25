@@ -15,6 +15,7 @@ import { QuakeNotificationService } from "../services/quake-notification-service
 import { QuakeIngestService } from "../services/quake-ingest-service.js";
 import { QuakeConfigService } from "../services/quake-config-service.js";
 import { QuakeCommandHandler } from "../commands/quake-command-handler.js";
+import { SettingsPanelHandler } from "../commands/settings-panel-handler.js";
 import { InteractionHandler } from "../interactions/interaction-handler.js";
 
 export interface AppContainer {
@@ -59,8 +60,14 @@ export async function createAppContainer(): Promise<AppContainer> {
     logger.child({ service: "ingest" })
   );
   const configService = new QuakeConfigService(settings);
-  const commandHandler = new QuakeCommandHandler(configService, events, notificationService);
-  const interactionHandler = new InteractionHandler(client, commandHandler, logger.child({ service: "slash" }));
+  const settingsPanel = new SettingsPanelHandler(configService, notificationService);
+  const commandHandler = new QuakeCommandHandler(configService, events, notificationService, settingsPanel);
+  const interactionHandler = new InteractionHandler(
+    client,
+    commandHandler,
+    settingsPanel,
+    logger.child({ service: "interaction" })
+  );
 
   return {
     config,

@@ -11,6 +11,7 @@ export function createDefaultGuildQuakeSettings(guildId: string): GuildQuakeSett
     enabled: false,
     channelId: null,
     thresholdIntensity: 0,
+    notifyShaking: true,
     imageMode: "yahoo_best_effort",
     updatedAt: Date.now()
   };

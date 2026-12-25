@@ -25,6 +25,7 @@ describe("repositories", () => {
       enabled: true,
       channelId: "channel-1",
       thresholdIntensity: 0,
+      notifyShaking: false,
       imageMode: "yahoo_best_effort",
       updatedAt: Date.now()
     });
@@ -32,6 +33,7 @@ describe("repositories", () => {
     const saved = await settings.load("guild-1");
     expect(saved.channelId).toBe("channel-1");
     expect(saved.enabled).toBe(true);
+    expect(saved.notifyShaking).toBe(false);
   });
 
   it("stores quake events and latest ordering", async () => {

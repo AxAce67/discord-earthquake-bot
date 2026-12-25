@@ -16,6 +16,7 @@ export interface GuildQuakeSettings {
   enabled: boolean;
   channelId: string | null;
   thresholdIntensity: number;
+  notifyShaking: boolean;
   imageMode: ImageMode;
   updatedAt: number;
 }

@@ -134,12 +134,14 @@ export class QuakeNotificationService {
     const recordsByGuild = new Map(records.map((record) => [record.guildId, record]));
     const intensity = Math.max(event.maxIntensity ?? 0, hasActiveWarning(event) ? WARNING_INTENSITY : 0);
 
-    for (const { guildId, channelId, thresholdIntensity } of guildSettings) {
+    for (const { guildId, channelId, thresholdIntensity, notifyShaking } of guildSettings) {
       const key = `${event.id}:${guildId}`;
       const record = recordsByGuild.get(guildId);
       // Keep updating anything already sent, even below the threshold.
       const isTracked = record !== undefined || this.deliveries.has(key);
-      if (!channelId || (!isTracked && intensity < thresholdIntensity)) {
+      // Shaking is reported before any intensity is known, so the threshold cannot apply to it.
+      const isWanted = event.status === "suspected" ? notifyShaking : intensity >= thresholdIntensity;
+      if (!channelId || (!isTracked && !isWanted)) {
         continue;
       }
 
