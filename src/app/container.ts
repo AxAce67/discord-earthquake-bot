@@ -1,7 +1,6 @@
 import { Client, GatewayIntentBits } from "discord.js";
-import type { Database } from "sqlite";
 import { loadConfig, type AppConfig } from "../config/env.js";
-import { createDatabase } from "../storage/database.js";
+import { createDatabase, type SqliteDatabase } from "../storage/database.js";
 import {
   GuildSettingsRepository,
   QuakeEventRepository,
@@ -21,7 +20,7 @@ import { InteractionHandler } from "../interactions/interaction-handler.js";
 export interface AppContainer {
   config: AppConfig;
   client: Client;
-  database: Database;
+  database: SqliteDatabase;
   ingestService: QuakeIngestService;
   interactionHandler: InteractionHandler;
   logger: ReturnType<typeof createLogger>;

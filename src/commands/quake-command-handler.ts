@@ -2,16 +2,18 @@ import {
   ChannelType,
   EmbedBuilder,
   MessageFlags,
+  PermissionFlagsBits,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
-  type RESTPostAPIChatInputApplicationCommandsJSONBody,
   type TextChannel
 } from "discord.js";
 import { QuakeConfigService } from "../services/quake-config-service.js";
 import { QuakeEventRepository } from "../storage/repositories.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
+import { formatScaleValue } from "../types/quake.js";
 
 const EPHEMERAL_FLAG = MessageFlags.Ephemeral as const;
+const MANAGER_SUBCOMMANDS: ReadonlySet<string> = new Set(["setup", "disable", "test"]);
 
 export const quakeCommands = [
   new SlashCommandBuilder()
@@ -40,33 +42,11 @@ export const quakeCommands = [
     .setDMPermission(false)
 ].map((command) => command.toJSON());
 
-function formatDateTime(value: number): string {
-  return new Intl.DateTimeFormat("ja-JP", {
-    dateStyle: "medium",
-    timeStyle: "medium",
-    timeZone: "Asia/Tokyo"
-  }).format(new Date(value));
-}
-
-function formatIntensity(value: number | null): string {
-  if (value === null) {
-    return "不明";
-  }
-
-  const mapping: Record<number, string> = {
-    10: "1",
-    20: "2",
-    30: "3",
-    40: "4",
-    45: "5弱",
-    50: "5強",
-    55: "6弱",
-    60: "6強",
-    70: "7"
-  };
-
-  return mapping[value] ?? String(value);
-}
+const dateTimeFormat = new Intl.DateTimeFormat("ja-JP", {
+  dateStyle: "medium",
+  timeStyle: "medium",
+  timeZone: "Asia/Tokyo"
+});
 
 export class QuakeCommandHandler {
   constructor(
@@ -80,7 +60,19 @@ export class QuakeCommandHandler {
       return false;
     }
 
-    switch (interaction.options.getSubcommand()) {
+    const subcommand = interaction.options.getSubcommand();
+    if (
+      MANAGER_SUBCOMMANDS.has(subcommand) &&
+      !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)
+    ) {
+      await interaction.reply({
+        content: "このコマンドには「サーバー管理」権限が必要です。",
+        flags: EPHEMERAL_FLAG
+      });
+      return true;
+    }
+
+    switch (subcommand) {
       case "setup":
         await this.handleSetup(interaction);
         return true;
@@ -149,7 +141,7 @@ export class QuakeCommandHandler {
       .addFields(
         { name: "通知", value: setting.enabled ? "有効" : "無効", inline: true },
         { name: "チャンネル", value: setting.channelId ? `<#${setting.channelId}>` : "未設定", inline: true },
-        { name: "しきい値", value: setting.thresholdIntensity > 0 ? formatIntensity(setting.thresholdIntensity) : "未設定", inline: true },
+        { name: "しきい値", value: setting.thresholdIntensity > 0 ? formatScaleValue(setting.thresholdIntensity) : "未設定", inline: true },
         { name: "画像", value: setting.imageMode === "yahoo_best_effort" ? "Yahoo 補助取得" : setting.imageMode, inline: true },
         { name: "ソース", value: "P2PQuake 優先 / 詳細は JMA 補完", inline: true }
       );
@@ -166,11 +158,10 @@ export class QuakeCommandHandler {
       return;
     }
 
+    // 送信が 3 秒を超えると応答期限が切れるため、先に受け付けを返す。
+    await interaction.deferReply({ flags: EPHEMERAL_FLAG });
     await this.notificationService.sendTestNotification(interaction.channel as TextChannel);
-    await interaction.reply({
-      content: "テスト通知を送信しました。",
-      flags: EPHEMERAL_FLAG
-    });
+    await interaction.editReply({ content: "テスト通知を送信しました。" });
   }
 
   private async handleLatest(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -188,8 +179,8 @@ export class QuakeCommandHandler {
     const embed = new EmbedBuilder().setTitle("最新の地震情報").setColor(0xe67700);
     for (const event of events) {
       embed.addFields({
-        name: `${formatDateTime(event.occurredAt)} / ${event.hypocenterName ?? "震源不明"}`,
-        value: `最大震度: ${formatIntensity(event.maxIntensity)}\nM${event.magnitude?.toFixed(1) ?? "?"} / 深さ ${
+        name: `${dateTimeFormat.format(event.occurredAt)} / ${event.hypocenterName ?? "震源不明"}`,
+        value: `最大震度: ${formatScaleValue(event.maxIntensity)}\nM${event.magnitude?.toFixed(1) ?? "?"} / 深さ ${
           event.depthKm !== null ? `${event.depthKm}km` : "不明"
         }\n状態: ${event.status}`
       });
@@ -198,5 +189,3 @@ export class QuakeCommandHandler {
     await interaction.reply({ embeds: [embed], flags: EPHEMERAL_FLAG });
   }
 }
-
-export type QuakeCommandDefinition = RESTPostAPIChatInputApplicationCommandsJSONBody;

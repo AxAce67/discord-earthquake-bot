@@ -27,24 +27,43 @@ function parseSourcesSeen(value: unknown): QuakeSourceName[] {
   }
 }
 
+function toNullableNumber(value: unknown): number | null {
+  return value === null || value === undefined ? null : Number(value);
+}
+
+function toNullableString(value: unknown): string | null {
+  return value ? String(value) : null;
+}
+
+function mapSettings(row: Record<string, unknown>): GuildQuakeSettings {
+  return {
+    guildId: String(row.guild_id),
+    enabled: Number(row.enabled) === 1,
+    channelId: toNullableString(row.channel_id),
+    thresholdIntensity: Number(row.threshold_intensity ?? 0),
+    imageMode: "yahoo_best_effort",
+    updatedAt: Number(row.updated_at)
+  };
+}
+
 function mapEvent(row: Record<string, unknown>): QuakeEvent {
   return {
     id: String(row.id),
-    canonicalEventId: row.canonical_event_id ? String(row.canonical_event_id) : null,
+    canonicalEventId: toNullableString(row.canonical_event_id),
     temporaryEventKey: String(row.temporary_event_key),
     sourceFirst: row.source_first as QuakeSourceName,
     occurredAt: Number(row.occurred_at),
-    hypocenterName: row.hypocenter_name ? String(row.hypocenter_name) : null,
-    latitude: row.latitude === null || row.latitude === undefined ? null : Number(row.latitude),
-    longitude: row.longitude === null || row.longitude === undefined ? null : Number(row.longitude),
-    depthKm: row.depth_km === null || row.depth_km === undefined ? null : Number(row.depth_km),
-    magnitude: row.magnitude === null || row.magnitude === undefined ? null : Number(row.magnitude),
-    maxIntensity: row.max_intensity === null || row.max_intensity === undefined ? null : Number(row.max_intensity),
-    tsunamiStatus: row.tsunami_status ? String(row.tsunami_status) : null,
-    issueType: row.issue_type ? String(row.issue_type) : null,
+    hypocenterName: toNullableString(row.hypocenter_name),
+    latitude: toNullableNumber(row.latitude),
+    longitude: toNullableNumber(row.longitude),
+    depthKm: toNullableNumber(row.depth_km),
+    magnitude: toNullableNumber(row.magnitude),
+    maxIntensity: toNullableNumber(row.max_intensity),
+    tsunamiStatus: toNullableString(row.tsunami_status),
+    issueType: toNullableString(row.issue_type),
     status: String(row.status) as QuakeEvent["status"],
     rawFastPayload: String(row.raw_fast_payload),
-    rawAuthoritativePayload: row.raw_authoritative_payload ? String(row.raw_authoritative_payload) : null,
+    rawAuthoritativePayload: toNullableString(row.raw_authoritative_payload),
     sourcesSeen: parseSourcesSeen(row.sources_seen),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at)
@@ -58,8 +77,8 @@ function mapNotification(row: Record<string, unknown>): QuakeNotificationRecord 
     channelId: String(row.channel_id),
     messageId: String(row.message_id),
     lastRenderHash: String(row.last_render_hash),
-    imageUrl: row.image_url ? String(row.image_url) : null,
-    sourceUrl: row.source_url ? String(row.source_url) : null,
+    imageUrl: toNullableString(row.image_url),
+    sourceUrl: toNullableString(row.source_url),
     imageStatus: String(row.image_status) as QuakeNotificationRecord["imageStatus"],
     updatedAt: Number(row.updated_at)
   };
@@ -69,7 +88,7 @@ export class GuildSettingsRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
   async load(guildId: string): Promise<GuildQuakeSettings> {
-    const row = await this.db.get<Record<string, unknown>>(
+    const row = await this.db.get(
       `SELECT * FROM guild_quake_settings WHERE guild_id = ?`,
       guildId
     );
@@ -80,14 +99,7 @@ export class GuildSettingsRepository {
       return settings;
     }
 
-    return {
-      guildId,
-      enabled: Number(row.enabled) === 1,
-      channelId: row.channel_id ? String(row.channel_id) : null,
-      thresholdIntensity: Number(row.threshold_intensity ?? 0),
-      imageMode: "yahoo_best_effort",
-      updatedAt: Number(row.updated_at)
-    };
+    return mapSettings(row);
   }
 
   async save(settings: GuildQuakeSettings): Promise<void> {
@@ -110,15 +122,8 @@ export class GuildSettingsRepository {
   }
 
   async listEnabled(): Promise<GuildQuakeSettings[]> {
-    const rows = await this.db.all<Record<string, unknown>[]>(`SELECT * FROM guild_quake_settings WHERE enabled = 1`);
-    return rows.map((row) => ({
-      guildId: String(row.guild_id),
-      enabled: true,
-      channelId: row.channel_id ? String(row.channel_id) : null,
-      thresholdIntensity: Number(row.threshold_intensity ?? 0),
-      imageMode: "yahoo_best_effort",
-      updatedAt: Number(row.updated_at)
-    }));
+    const rows = await this.db.all(`SELECT * FROM guild_quake_settings WHERE enabled = 1`);
+    return rows.map(mapSettings);
   }
 }
 
@@ -126,12 +131,12 @@ export class QuakeEventRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
   async findById(id: string): Promise<QuakeEvent | null> {
-    const row = await this.db.get<Record<string, unknown>>(`SELECT * FROM quake_events WHERE id = ?`, id);
+    const row = await this.db.get(`SELECT * FROM quake_events WHERE id = ?`, id);
     return row ? mapEvent(row) : null;
   }
 
   async findByTemporaryEventKey(key: string): Promise<QuakeEvent | null> {
-    const row = await this.db.get<Record<string, unknown>>(
+    const row = await this.db.get(
       `SELECT * FROM quake_events WHERE temporary_event_key = ? ORDER BY updated_at DESC LIMIT 1`,
       key
     );
@@ -139,7 +144,7 @@ export class QuakeEventRepository {
   }
 
   async findRecentCandidates(occurredAt: number, windowMs: number): Promise<QuakeEvent[]> {
-    const rows = await this.db.all<Record<string, unknown>[]>(
+    const rows = await this.db.all(
       `SELECT * FROM quake_events WHERE occurred_at BETWEEN ? AND ? ORDER BY occurred_at DESC`,
       occurredAt - windowMs,
       occurredAt + windowMs
@@ -209,7 +214,7 @@ export class QuakeEventRepository {
   }
 
   async listLatest(limit: number): Promise<QuakeSummary[]> {
-    const rows = await this.db.all<Record<string, unknown>[]>(
+    const rows = await this.db.all(
       `SELECT id, occurred_at, hypocenter_name, depth_km, magnitude, max_intensity, status
        FROM quake_events ORDER BY occurred_at DESC LIMIT ?`,
       limit
@@ -217,10 +222,10 @@ export class QuakeEventRepository {
     return rows.map((row) => ({
       id: String(row.id),
       occurredAt: Number(row.occurred_at),
-      hypocenterName: row.hypocenter_name ? String(row.hypocenter_name) : null,
-      depthKm: row.depth_km === null || row.depth_km === undefined ? null : Number(row.depth_km),
-      magnitude: row.magnitude === null || row.magnitude === undefined ? null : Number(row.magnitude),
-      maxIntensity: row.max_intensity === null || row.max_intensity === undefined ? null : Number(row.max_intensity),
+      hypocenterName: toNullableString(row.hypocenter_name),
+      depthKm: toNullableNumber(row.depth_km),
+      magnitude: toNullableNumber(row.magnitude),
+      maxIntensity: toNullableNumber(row.max_intensity),
       status: String(row.status) as QuakeSummary["status"]
     }));
   }
@@ -235,7 +240,7 @@ export class QuakeNotificationRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
   async load(eventId: string, guildId: string): Promise<QuakeNotificationRecord | null> {
-    const row = await this.db.get<Record<string, unknown>>(
+    const row = await this.db.get(
       `SELECT * FROM quake_notifications WHERE event_id = ? AND guild_id = ?`,
       eventId,
       guildId
@@ -244,7 +249,7 @@ export class QuakeNotificationRepository {
   }
 
   async listByEvent(eventId: string): Promise<QuakeNotificationRecord[]> {
-    const rows = await this.db.all<Record<string, unknown>[]>(
+    const rows = await this.db.all(
       `SELECT * FROM quake_notifications WHERE event_id = ?`,
       eventId
     );

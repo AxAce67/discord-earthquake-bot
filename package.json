@@ -18,17 +18,14 @@
   "dependencies": {
     "cheerio": "^1.1.2",
     "discord.js": "^14.22.1",
-    "dotenv": "^16.6.1",
     "pino": "^10.0.0",
-    "sqlite": "^5.1.1",
-    "sqlite3": "^5.1.7",
     "ws": "^8.18.3",
     "zod": "^4.1.5"
   },
   "devDependencies": {
-    "@types/node": "^24.5.2",
-    "tsx": "^4.20.5",
-    "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "@types/node": "^24.19.5",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }

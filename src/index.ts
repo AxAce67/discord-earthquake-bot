@@ -6,12 +6,20 @@ async function main(): Promise<void> {
 
   interactionHandler.register();
 
+  // リスナーがないと、接続エラーだけでプロセスが落ちる。
+  client.on("error", (error) => logger.error({ err: error }, "Discord client error"));
+
   client.once("clientReady", () => {
     logger.info({ user: client.user?.tag }, "Discord quake bot is ready");
     ingestService.start();
   });
 
+  let isShuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
+    if (isShuttingDown) {
+      return;
+    }
+    isShuttingDown = true;
     logger.info({ signal }, "Shutting down quake bot");
     await ingestService.stop().catch((error) => logger.error({ err: error }, "Failed to stop ingest service"));
     await client.destroy();

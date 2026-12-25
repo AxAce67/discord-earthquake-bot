@@ -1,7 +1,9 @@
-import { config as loadDotEnv } from "dotenv";
+import { existsSync } from "node:fs";
 import { z } from "zod";
 
-loadDotEnv();
+if (existsSync(".env")) {
+  process.loadEnvFile(".env");
+}
 
 const commaSeparatedNumbers = z.preprocess((value) => {
   if (typeof value !== "string") {
@@ -15,6 +17,9 @@ const commaSeparatedNumbers = z.preprocess((value) => {
     .map((entry) => Number(entry));
 }, z.array(z.number().int().nonnegative()).default([15000, 30000, 60000]));
 
+// z.coerce.boolean() は文字列 "false" も true にするため使わない。
+const booleanFlag = z.preprocess((value) => (value === "" ? undefined : value), z.stringbool().default(false));
+
 const envSchema = z.object({
   DISCORD_TOKEN: z.string().min(1),
   DISCORD_CLIENT_ID: z.string().min(1),
@@ -24,7 +29,7 @@ const envSchema = z.object({
   P2PQUAKE_HTTP_BASE_URL: z.string().url().default("https://api.p2pquake.net/v2"),
   P2PQUAKE_HTTP_TIMEOUT_MS: z.coerce.number().int().positive().default(5000),
   P2PQUAKE_RECONNECT_DELAY_MS: z.coerce.number().int().positive().default(5000),
-  P2PQUAKE_LOG_INCOMING: z.coerce.boolean().default(false),
+  P2PQUAKE_LOG_INCOMING: booleanFlag,
   YAHOO_LIST_URL: z.string().url().default("https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/"),
   YAHOO_BASE_URL: z.string().url().default("https://typhoon.yahoo.co.jp"),
   YAHOO_HTTP_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
@@ -36,6 +41,6 @@ const envSchema = z.object({
 
 export type AppConfig = z.infer<typeof envSchema>;
 
-export function loadConfig(): AppConfig {
-  return envSchema.parse(process.env);
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  return envSchema.parse(env);
 }

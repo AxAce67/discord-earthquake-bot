@@ -2,18 +2,17 @@ import { EmbedBuilder } from "discord.js";
 import type { QuakeEvent } from "../types/quake.js";
 import { formatScaleLabel } from "../types/quake.js";
 
-function formatDateTime(timestamp: number): string {
-  return new Intl.DateTimeFormat("ja-JP", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-    timeZone: "Asia/Tokyo"
-  }).format(new Date(timestamp));
-}
+// 生成コストが高いので使い回す。
+const dateTimeFormat = new Intl.DateTimeFormat("ja-JP", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+  timeZone: "Asia/Tokyo"
+});
 
 function formatDepth(depthKm: number | null): string {
   if (depthKm === null) {
@@ -53,10 +52,6 @@ function formatTsunamiStatus(status: string | null): string {
 }
 
 function formatStatusLabel(event: QuakeEvent): string {
-  if (event.status === "image_unavailable") {
-    return "画像未取得";
-  }
-
   if (event.status === "final") {
     return "詳細確定";
   }
@@ -143,7 +138,7 @@ export function buildQuakeEmbed(
     .setTitle(title)
     .setColor(getEmbedColor(event))
     .addFields(
-      { name: "発生時刻", value: formatDateTime(event.occurredAt), inline: true },
+      { name: "発生時刻", value: dateTimeFormat.format(event.occurredAt), inline: true },
       { name: "震源", value: event.hypocenterName ?? "不明", inline: true },
       { name: "最大震度", value: formatScaleLabel(event.maxIntensity), inline: true },
       { name: "マグニチュード", value: formatMagnitude(event.magnitude), inline: true },

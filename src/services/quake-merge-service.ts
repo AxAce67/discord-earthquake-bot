@@ -7,12 +7,7 @@ import {
   getIssueRank,
   normalizeScale
 } from "../types/quake.js";
-
-function parseP2PQuakeTimestamp(value: string): number {
-  const normalized = value.replace(/\//g, "-").replace(" ", "T");
-  const withTimezone = normalized.includes("+09:00") ? normalized : `${normalized}+09:00`;
-  return new Date(withTimezone).getTime();
-}
+import { parseP2PQuakeTimestamp } from "../utils/time.js";
 
 function normalizeHypocenterName(value: string | undefined): string | null {
   if (typeof value !== "string") {
@@ -47,8 +42,6 @@ function statusRank(status: QuakeEvent["status"]): number {
       return 2;
     case "final":
       return 3;
-    case "image_unavailable":
-      return 0;
     default:
       return 0;
   }
@@ -148,33 +141,19 @@ export class QuakeMergeService {
     return { event: merged, changed: hasEventMeaningfulChanges(existing, merged) };
   }
 
-  async markImageUnavailable(eventId: string): Promise<QuakeEvent | null> {
+  async markYahooChecked(eventId: string): Promise<QuakeEvent | null> {
     const event = await this.events.findById(eventId);
-    if (!event) {
-      return null;
+    if (!event || event.sourcesSeen.includes("yahoo")) {
+      return event;
     }
 
-    if (!event.sourcesSeen.includes("yahoo")) {
-      event.sourcesSeen = [...event.sourcesSeen, "yahoo"];
-    }
-    event.updatedAt = Date.now();
-    await this.events.save(event);
-    return event;
-  }
-
-  async markImageAttached(eventId: string): Promise<QuakeEvent | null> {
-    const event = await this.events.findById(eventId);
-    if (!event) {
-      return null;
-    }
-
-    if (!event.sourcesSeen.includes("yahoo")) {
-      event.sourcesSeen = [...event.sourcesSeen, "yahoo"];
-      event.updatedAt = Date.now();
-      await this.events.save(event);
-    }
-
-    return event;
+    const updated: QuakeEvent = {
+      ...event,
+      sourcesSeen: [...event.sourcesSeen, "yahoo"],
+      updatedAt: Date.now()
+    };
+    await this.events.save(updated);
+    return updated;
   }
 
   async findBestMatch(draft: QuakeEventDraft): Promise<QuakeEvent | null> {
@@ -279,33 +258,24 @@ export class QuakeMergeService {
   }
 }
 
+const MEANINGFUL_FIELDS = [
+  "canonicalEventId",
+  "temporaryEventKey",
+  "hypocenterName",
+  "latitude",
+  "longitude",
+  "depthKm",
+  "magnitude",
+  "maxIntensity",
+  "tsunamiStatus",
+  "issueType",
+  "status"
+] as const satisfies readonly (keyof QuakeEvent)[];
+
 function hasEventMeaningfulChanges(before: QuakeEvent, after: QuakeEvent): boolean {
-  return JSON.stringify({
-    canonicalEventId: before.canonicalEventId,
-    temporaryEventKey: before.temporaryEventKey,
-    hypocenterName: before.hypocenterName,
-    latitude: before.latitude,
-    longitude: before.longitude,
-    depthKm: before.depthKm,
-    magnitude: before.magnitude,
-    maxIntensity: before.maxIntensity,
-    tsunamiStatus: before.tsunamiStatus,
-    issueType: before.issueType,
-    status: before.status,
-    sourcesSeen: before.sourcesSeen
-  }) !==
-    JSON.stringify({
-      canonicalEventId: after.canonicalEventId,
-      temporaryEventKey: after.temporaryEventKey,
-      hypocenterName: after.hypocenterName,
-      latitude: after.latitude,
-      longitude: after.longitude,
-      depthKm: after.depthKm,
-      magnitude: after.magnitude,
-      maxIntensity: after.maxIntensity,
-      tsunamiStatus: after.tsunamiStatus,
-      issueType: after.issueType,
-      status: after.status,
-      sourcesSeen: after.sourcesSeen
-    });
+  // sourcesSeen は追加されるだけなので、件数の比較で足りる。
+  return (
+    before.sourcesSeen.length !== after.sourcesSeen.length ||
+    MEANINGFUL_FIELDS.some((field) => before[field] !== after[field])
+  );
 }

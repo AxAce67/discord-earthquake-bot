@@ -10,6 +10,11 @@ export class YahooImageClient {
   ) {}
 
   async findImage(event: QuakeEvent): Promise<QuakeImageResult> {
+    // 一覧との照合には震源名が必須なので、判明するまでは取得しない。
+    if (event.hypocenterName === null) {
+      return { imageUrl: null, detailUrl: null };
+    }
+
     try {
       const listHtml = await this.fetchText(this.config.YAHOO_LIST_URL);
       const entries = parseYahooEarthquakeListEntries(listHtml, this.config.YAHOO_BASE_URL);

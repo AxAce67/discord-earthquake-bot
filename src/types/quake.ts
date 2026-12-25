@@ -2,7 +2,7 @@ export type GuildId = string;
 export type ChannelId = string;
 export type MessageId = string;
 
-export type QuakeEventStatus = "detected" | "detailed" | "final" | "image_unavailable";
+export type QuakeEventStatus = "detected" | "detailed" | "final";
 export type QuakeImageStatus = "pending" | "attached" | "unavailable";
 export type ImageMode = "yahoo_best_effort";
 export type QuakeSourceName = "p2pquake" | "jma" | "yahoo";
@@ -153,29 +153,26 @@ export function normalizeScale(scale: number | null | undefined): number | null 
   return scale;
 }
 
+const SCALE_VALUES: Readonly<Record<number, string>> = {
+  10: "1",
+  20: "2",
+  30: "3",
+  40: "4",
+  45: "5弱",
+  46: "5弱以上（推定）",
+  50: "5強",
+  55: "6弱",
+  60: "6強",
+  70: "7"
+};
+
+export function formatScaleValue(scale: number | null): string {
+  return (scale === null ? undefined : SCALE_VALUES[scale]) ?? "不明";
+}
+
 export function formatScaleLabel(scale: number | null): string {
-  switch (scale) {
-    case 10:
-      return "震度1";
-    case 20:
-      return "震度2";
-    case 30:
-      return "震度3";
-    case 40:
-      return "震度4";
-    case 45:
-      return "震度5弱";
-    case 50:
-      return "震度5強";
-    case 55:
-      return "震度6弱";
-    case 60:
-      return "震度6強";
-    case 70:
-      return "震度7";
-    default:
-      return "不明";
-  }
+  const value = formatScaleValue(scale);
+  return value === "不明" ? value : `震度${value}`;
 }
 
 export function buildTemporaryEventKey(input: {

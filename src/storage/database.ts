@@ -1,9 +1,46 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import sqlite3 from "sqlite3";
-import { open, type Database } from "sqlite";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
-export type SqliteDatabase = Database<sqlite3.Database, sqlite3.Statement>;
+/** node:sqlite の薄いラッパー。同じ SQL の prepare 結果を使い回す。 */
+export class SqliteDatabase {
+  private readonly db: DatabaseSync;
+  private readonly statements = new Map<string, StatementSync>();
+
+  constructor(filename: string) {
+    this.db = new DatabaseSync(filename);
+  }
+
+  exec(sql: string): void {
+    this.db.exec(sql);
+  }
+
+  async get(sql: string, ...params: SQLInputValue[]): Promise<Record<string, unknown> | undefined> {
+    return this.prepare(sql).get(...params);
+  }
+
+  async all(sql: string, ...params: SQLInputValue[]): Promise<Record<string, unknown>[]> {
+    return this.prepare(sql).all(...params);
+  }
+
+  async run(sql: string, ...params: SQLInputValue[]): Promise<void> {
+    this.prepare(sql).run(...params);
+  }
+
+  async close(): Promise<void> {
+    this.statements.clear();
+    this.db.close();
+  }
+
+  private prepare(sql: string): StatementSync {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      this.statements.set(sql, statement);
+    }
+    return statement;
+  }
+}
 
 export async function createDatabase(databaseUrl: string): Promise<SqliteDatabase> {
   const resolvedPath = databaseUrl === ":memory:" ? ":memory:" : path.resolve(databaseUrl);
@@ -11,12 +48,8 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
     await mkdir(path.dirname(resolvedPath), { recursive: true });
   }
 
-  const db = await open({
-    filename: resolvedPath,
-    driver: sqlite3.Database
-  });
-
-  await db.exec(`
+  const db = new SqliteDatabase(resolvedPath);
+  db.exec(`
     PRAGMA journal_mode = WAL;
 
     CREATE TABLE IF NOT EXISTS guild_quake_settings (
@@ -66,17 +99,11 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (event_id, guild_id)
     );
-
-    CREATE TABLE IF NOT EXISTS source_cursor (
-      source_name TEXT PRIMARY KEY,
-      cursor TEXT NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
   `);
 
-  const notificationColumns = await db.all<{ name: string }[]>(`PRAGMA table_info(quake_notifications)`);
+  const notificationColumns = await db.all(`PRAGMA table_info(quake_notifications)`);
   if (!notificationColumns.some((column) => column.name === "source_url")) {
-    await db.exec(`ALTER TABLE quake_notifications ADD COLUMN source_url TEXT`);
+    db.exec(`ALTER TABLE quake_notifications ADD COLUMN source_url TEXT`);
   }
 
   return db;
