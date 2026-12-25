@@ -5,7 +5,7 @@ import {
   QuakeEventRepository,
   QuakeNotificationRepository
 } from "../src/storage/repositories.js";
-import type { QuakeEvent } from "../src/types/quake.js";
+import { quakeEvent } from "./fixtures.js";
 
 describe("repositories", () => {
   let settings: GuildSettingsRepository;
@@ -36,30 +36,26 @@ describe("repositories", () => {
 
   it("stores quake events and latest ordering", async () => {
     const now = Date.now();
-    const event: QuakeEvent = {
-      id: "event-1",
-      canonicalEventId: "canonical-1",
-      temporaryEventKey: "temp-1",
-      sourceFirst: "p2pquake",
+    const event = quakeEvent({
       occurredAt: now,
-      hypocenterName: "東京都多摩東部",
-      latitude: 35.7,
-      longitude: 139.4,
-      depthKm: 80,
-      magnitude: 4.3,
-      maxIntensity: 40,
-      tsunamiStatus: "None",
-      issueType: "ScalePrompt",
-      status: "detected",
-      rawFastPayload: "{}",
-      rawAuthoritativePayload: null,
-      sourcesSeen: ["p2pquake"],
-      createdAt: now,
-      updatedAt: now
-    };
+      eew: {
+        eventId: "20261225080035",
+        serial: 2,
+        issuedAt: now,
+        cancelled: false,
+        hypocenterName: null,
+        latitude: null,
+        longitude: null,
+        areas: [{ pref: "神奈川", name: "神奈川県東部" }]
+      },
+      feltAreas: ["神奈川"]
+    });
 
     await events.save(event);
     const latest = await events.listLatest(1);
+    expect(await events.findByEewEventId("20261225080035")).toEqual(event);
+    await events.save(quakeEvent({ id: "suspected", status: "suspected", occurredAt: now + 1 }));
+    expect((await events.listLatest(5)).map(({ id }) => id)).toEqual(["event-1"]);
     expect(latest).toHaveLength(1);
     expect(latest[0]?.id).toBe("event-1");
   });
@@ -74,6 +70,7 @@ describe("repositories", () => {
       imageUrl: null,
       sourceUrl: "https://example.com/quake/1",
       imageStatus: "pending",
+      alertState: "none",
       updatedAt: Date.now()
     });
 

@@ -1,36 +1,43 @@
 # discord-earthquake-bot
 
-Discord 向けの地震通知 bot です。P2PQuake のリアルタイム情報を一次ソースにし、同じ地震については 1 つの通知メッセージを更新し続けます。
+Discord 向けの地震通知 bot です。1 つの地震につき 1 通のメッセージを送り、続報が届くたびに更新します。
 
-## できること
+> [!WARNING]
+> 非公式の bot です。情報の遅れ、誤り、欠落がありえます。身の安全に関わる判断には、必ず気象庁などの公式情報を確認してください。
 
-- 地震速報の即時通知
-- 同一地震の重複通知抑止
-- 詳細情報への後追い更新
-- Yahoo 地震ページからの補助画像取得
-- Yahoo 地震画像の短時間集中監視
-- Slash コマンドだけで通知設定を管理
+## 特徴
+
+- 気象庁の発表前に、揺れの検知を「未確認」として通知
+- 緊急地震速報（警報）と、その取り消しを通知
+- 震度速報から詳細な震源・震度まで、同じメッセージを更新
+- 警報と取り消しは返信でも通知（メッセージの編集では通知が鳴らないため）
+- 切断中に届いた地震情報を、再接続時に補完
+- Yahoo!天気・災害の震度分布画像を添付
+
+## 通知の流れ
+
+| 段階 | きっかけ | 表示 |
+|---|---|---|
+| 揺れ検知 | P2P地震情報の利用者による報告の解析結果 | 未確認。6 分以内に発表がなければ「発表なし」に変更 |
+| 警報 | 緊急地震速報（警報） | 強い揺れなどが予想される地域。予想震度と規模は表示しない |
+| 地震情報 | 気象庁の発表 | 震度、震源、規模、津波の有無 |
+
+揺れが小さい地震は検知できないことが多く、その場合は気象庁の発表が初報になります。
 
 ## セットアップ
 
-Node.js 24 以上が必要です。
+Node.js 24 以上と、[Discord Developer Portal](https://discord.com/developers/applications) で作成した bot が必要です。
 
 ```bash
 npm install
-cp .env.example .env
-npm run register:commands
+cp .env.example .env        # DISCORD_TOKEN と DISCORD_CLIENT_ID を設定
+npm run register:commands   # Slash コマンドを登録
 npm run dev
 ```
 
-### 調査モード
+bot をサーバーに招待するときは、スコープに `bot` と `applications.commands` を選び、「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「メッセージ履歴を読む」の権限を付けてください。招待後、通知したいチャンネルで `/quake setup` を実行します。
 
-P2PQuake の受信イベントを広く観測したいときは、`.env` で `P2PQUAKE_LOG_INCOMING=true` を設定すると、受信した `code` と `issue.type` をログ出力できます。
-
-### Yahoo 画像監視
-
-Yahoo 地震画像は検知後すぐに公開されないことがあるため、`.env` の `YAHOO_IMAGE_RETRY_DELAYS_MS` に従って短時間だけ再試行します。既定では、発生直後は細かく、その後は間隔を広げながら約 2 分間追跡します。見つからなかった場合も、続報を受信すると追跡を再開します。
-
-## Slash コマンド
+## コマンド
 
 | コマンド | 内容 | 必要な権限 |
 |---|---|---|
@@ -40,11 +47,37 @@ Yahoo 地震画像は検知後すぐに公開されないことがあるため�
 | `/quake status` | 現在の設定を表示する | なし |
 | `/quake latest` | 最新の地震情報を 1〜5 件表示する | なし |
 
+## 設定
+
+必須なのは `DISCORD_TOKEN` と `DISCORD_CLIENT_ID` だけです。ほかの項目と既定値は [.env.example](.env.example) にあります。
+
+| 変数 | 内容 |
+|---|---|
+| `DATABASE_URL` | SQLite ファイルの保存先 |
+| `LOG_LEVEL` | ログの詳しさ |
+| `P2PQUAKE_LOG_INCOMING` | `true` にすると、受信した情報をすべてログに出す |
+| `YAHOO_IMAGE_RETRY_DELAYS_MS` | 画像の取得を試みるタイミング（地震情報の受信からの経過ミリ秒） |
+| `AUTHORITATIVE_RESOLVE_DELAYS_MS` | 詳細情報の補完を試みるタイミング（同上） |
+
 ## 開発
 
 ```bash
-npm run lint   # 型チェック
-npm test       # テスト
-npm run build  # dist/ に出力
-npm start      # ビルド済みの bot を起動
+npm run lint    # 型チェック
+npm test        # テスト
+npm run build   # dist/ に出力
+npm start       # ビルド済みの bot を起動
 ```
+
+| ディレクトリ | 役割 |
+|---|---|
+| `src/sources` | P2P地震情報と Yahoo からの取得 |
+| `src/domain` | 地震の照合や段階の判定 |
+| `src/services` | 受信、統合、通知の処理 |
+| `src/storage` | SQLite への保存 |
+| `src/ui` | Discord での表示 |
+| `src/commands`, `src/interactions` | Slash コマンド |
+
+## 情報の出典
+
+- [P2P地震情報](https://www.p2pquake.net/)（地震情報と緊急地震速報は、気象庁の発表に基づくもの）
+- [Yahoo!天気・災害](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/)（震度分布画像）

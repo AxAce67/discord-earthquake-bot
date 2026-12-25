@@ -2,21 +2,30 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type pino from "pino";
 import type { AppConfig } from "../config/env.js";
 import { QuakeEventRepository } from "../storage/repositories.js";
-import type { RawP2PQuakeEvent } from "../types/quake.js";
-import { JmaClient } from "../sources/jma-client.js";
+import type { P2PQuakeMessage, RawEewEvent, RawP2PQuakeEvent, RawUserquakeEvaluation } from "../types/p2pquake.js";
+import type { QuakeEvent } from "../types/quake.js";
+import { P2PQuakeHistoryClient } from "../sources/p2pquake-history-client.js";
 import { P2PQuakeClient } from "../sources/p2pquake-client.js";
 import { YahooImageClient } from "../sources/yahoo-image-client.js";
 import { KeyedQueue } from "../utils/async.js";
-import { QuakeMergeService } from "./quake-merge-service.js";
+import { parseP2PQuakeTimestamp } from "../utils/time.js";
+import { QuakeMergeService, type MergeResult } from "./quake-merge-service.js";
 import { QuakeNotificationService } from "./quake-notification-service.js";
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const SHUTDOWN_GRACE_MS = 5000;
 
+/** The first official report took up to about four minutes in recorded data. */
+const SUSPECTED_TIMEOUT_MS = 6 * 60 * 1000;
+const URGENT_MAX_AGE_MS = 3 * 60 * 1000;
+const CATCH_UP_WINDOW_MS = 15 * 60 * 1000;
+const CATCH_UP_LIMIT = 50;
+const CATCH_UP_RETRY_DELAYS_MS = [2000, 10_000];
+const SEEN_IDS_LIMIT = 1000;
+
 type FollowUpKind = "authoritative" | "image";
 
-/** 1 回分の試行。true を返すと、以降の試行を打ち切る。 */
 type Attempt = (attempt: number, isFinalAttempt: boolean) => Promise<boolean>;
 
 interface FollowUpState {
@@ -28,6 +37,7 @@ interface FollowUpState {
 export class QuakeIngestService {
   private readonly mergeQueue = new KeyedQueue();
   private readonly followUps = new Map<string, FollowUpState>();
+  private readonly seenIds = new Set<string>();
   private readonly inFlight = new Set<Promise<void>>();
   private abortController = new AbortController();
   private pruneTimer: NodeJS.Timeout | null = null;
@@ -35,7 +45,7 @@ export class QuakeIngestService {
   constructor(
     private readonly config: AppConfig,
     private readonly p2pquakeClient: P2PQuakeClient,
-    private readonly jmaClient: JmaClient,
+    private readonly historyClient: P2PQuakeHistoryClient,
     private readonly yahooClient: YahooImageClient,
     private readonly events: QuakeEventRepository,
     private readonly mergeService: QuakeMergeService,
@@ -45,7 +55,11 @@ export class QuakeIngestService {
 
   start(): void {
     this.abortController = new AbortController();
-    this.p2pquakeClient.start((event) => this.track(this.handleRealtimeEvent(event)));
+    this.p2pquakeClient.start({
+      onMessage: (message) => this.track(this.handleMessage(message)),
+      onConnected: () => void this.track(this.catchUp())
+    });
+    void this.track(this.resumeSuspected());
 
     void this.track(this.prune());
     this.pruneTimer = setInterval(() => void this.track(this.prune()), PRUNE_INTERVAL_MS);
@@ -60,9 +74,9 @@ export class QuakeIngestService {
     }
     await this.p2pquakeClient.stop();
 
-    // DB を閉じる前に処理中の通知を終わらせる。ただし終了が固まらないよう上限を設ける。
+    // Let deliveries finish before the database closes, but never hang the shutdown.
     await Promise.race([
-      Promise.allSettled(this.inFlight),
+      Promise.allSettled(this.inFlight).then(() => this.notificationService.idle()),
       sleep(SHUTDOWN_GRACE_MS, undefined, { ref: false })
     ]);
     this.followUps.clear();
@@ -78,31 +92,136 @@ export class QuakeIngestService {
     return tracked;
   }
 
-  /** イベントの読み込みから保存までを直列化し、同時受信による二重登録や上書きを防ぐ。 */
+  /** Serializes read-modify-write cycles so concurrent messages cannot create duplicates. */
   private serialized<T>(task: () => Promise<T>): Promise<T> {
     return this.mergeQueue.run("events", task);
   }
 
-  private async handleRealtimeEvent(raw: RawP2PQuakeEvent): Promise<void> {
-    const { event, isNew, changed } = await this.serialized(() => this.mergeService.ingestFastEvent(raw));
+  private async handleMessage(message: P2PQuakeMessage): Promise<void> {
+    if (this.isDuplicate(message.id)) {
+      return;
+    }
 
-    // 待ち時間は検知時点から数えたいので、Discord への送信より先に開始する。
-    this.startFollowUp(event.id, "authoritative", this.config.AUTHORITATIVE_RESOLVE_DELAYS_MS, () =>
-      this.resolveAuthoritative(event.id)
-    );
-    this.startFollowUp(event.id, "image", this.config.YAHOO_IMAGE_RETRY_DELAYS_MS, (attempt, isFinalAttempt) =>
-      this.resolveYahooImage(event.id, attempt, isFinalAttempt)
-    );
-
-    if (isNew || changed) {
-      await this.notificationService.notify(event);
+    switch (message.code) {
+      case 551:
+        return this.handleReport(message as RawP2PQuakeEvent);
+      case 556:
+        return this.handleWarning(message as RawEewEvent);
+      case 9611:
+        return this.handleUserquake(message as RawUserquakeEvaluation);
     }
   }
 
-  /**
-   * 未完了かつ実行中でなければ追跡を開始する。
-   * 見つからずに終わった場合も、続報を受信すれば再び追跡する。
-   */
+  private isDuplicate(id: string | undefined): boolean {
+    if (!id) {
+      return false;
+    }
+    if (this.seenIds.has(id)) {
+      return true;
+    }
+    this.seenIds.add(id);
+    if (this.seenIds.size > SEEN_IDS_LIMIT) {
+      const [oldest] = this.seenIds;
+      this.seenIds.delete(oldest as string);
+    }
+    return false;
+  }
+
+  private async catchUp(): Promise<void> {
+    const messages = await this.fetchHistory();
+    const threshold = Date.now() - CATCH_UP_WINDOW_MS;
+    const recent = messages
+      .filter((message) => parseP2PQuakeTimestamp(message.time) >= threshold)
+      .sort((a, b) => parseP2PQuakeTimestamp(a.time) - parseP2PQuakeTimestamp(b.time));
+
+    for (const message of recent) {
+      await this.handleMessage(message);
+    }
+    this.logger.info({ count: recent.length }, "Caught up with recent quake information");
+  }
+
+  private async fetchHistory(): Promise<P2PQuakeMessage[]> {
+    for (const delayMs of CATCH_UP_RETRY_DELAYS_MS) {
+      try {
+        return await this.historyClient.fetchRecent([551, 556], CATCH_UP_LIMIT);
+      } catch (error) {
+        this.logger.warn({ err: error }, "Failed to fetch recent quake information, retrying");
+        await sleep(delayMs, undefined, { signal: this.abortController.signal });
+      }
+    }
+    return this.historyClient.fetchRecent([551, 556], CATCH_UP_LIMIT);
+  }
+
+  private async handleReport(raw: RawP2PQuakeEvent): Promise<void> {
+    if (!raw.earthquake || !raw.issue) {
+      return;
+    }
+    const result = await this.serialized(() => this.mergeService.ingestFastEvent(raw));
+    const { id } = result.event;
+
+    this.startFollowUp(id, "authoritative", this.config.AUTHORITATIVE_RESOLVE_DELAYS_MS, () =>
+      this.resolveAuthoritative(id)
+    );
+    this.startFollowUp(id, "image", this.config.YAHOO_IMAGE_RETRY_DELAYS_MS, (attempt, isFinalAttempt) =>
+      this.resolveYahooImage(id, attempt, isFinalAttempt)
+    );
+    await this.notifyIfChanged(result);
+  }
+
+  private async handleWarning(raw: RawEewEvent): Promise<void> {
+    // Cancellations always apply, however late.
+    if (raw.test || (!raw.cancelled && this.isStale(raw.issue.time))) {
+      return;
+    }
+    await this.notifyIfChanged(await this.serialized(() => this.mergeService.ingestWarning(raw)));
+  }
+
+  private async handleUserquake(raw: RawUserquakeEvaluation): Promise<void> {
+    // Zero confidence means too few reports to call it an earthquake.
+    if (!(raw.confidence > 0) || this.isStale(raw.started_at)) {
+      return;
+    }
+    const result = await this.serialized(() => this.mergeService.ingestUserquake(raw));
+    if (result?.isNew) {
+      this.scheduleWithdrawal(result.event);
+    }
+    await this.notifyIfChanged(result);
+  }
+
+  private isStale(time: string): boolean {
+    return !(Date.now() - parseP2PQuakeTimestamp(time) <= URGENT_MAX_AGE_MS);
+  }
+
+  private async notifyIfChanged(result: MergeResult | null): Promise<void> {
+    if (result?.changed) {
+      await this.notificationService.notify(result.event);
+    }
+  }
+
+  private async resumeSuspected(): Promise<void> {
+    for (const event of await this.events.listSuspected()) {
+      this.scheduleWithdrawal(event);
+    }
+  }
+
+  private scheduleWithdrawal(event: QuakeEvent): void {
+    void this.track(this.withdrawAfterTimeout(event));
+  }
+
+  private async withdrawAfterTimeout(event: QuakeEvent): Promise<void> {
+    const { signal } = this.abortController;
+    const waitMs = Math.max(0, event.occurredAt + SUSPECTED_TIMEOUT_MS - Date.now());
+    await sleep(waitMs, undefined, { signal }).catch(() => undefined);
+    if (signal.aborted) {
+      return;
+    }
+
+    const withdrawn = await this.serialized(() => this.mergeService.withdrawSuspected(event.id));
+    if (withdrawn) {
+      await this.notificationService.notify(withdrawn);
+    }
+  }
+
   private startFollowUp(eventId: string, kind: FollowUpKind, delays: number[], attempt: Attempt): void {
     const state = this.followUps.get(eventId) ?? { running: new Set(), completed: new Set(), touchedAt: 0 };
     state.touchedAt = Date.now();
@@ -124,7 +243,6 @@ export class QuakeIngestService {
     );
   }
 
-  /** delays は開始時点からの経過時間。前の試行が終わるまで次は始めない。 */
   private async runAttempts(
     eventId: string,
     kind: FollowUpKind,
@@ -163,18 +281,14 @@ export class QuakeIngestService {
       return true;
     }
 
-    const detailed = await this.jmaClient.findMatchingDetailedQuake(current);
+    const detailed = await this.historyClient.findMatchingDetailedQuake(current);
     if (!detailed) {
       return false;
     }
 
-    const { event, changed } = await this.serialized(() =>
-      this.mergeService.mergeAuthoritativeEvent(eventId, detailed)
-    );
-    if (changed) {
-      await this.notificationService.notify(event);
-    }
-    return event.status === "final";
+    const result = await this.serialized(() => this.mergeService.mergeAuthoritativeEvent(eventId, detailed));
+    await this.notifyIfChanged(result);
+    return result.event.status === "final";
   }
 
   private async resolveYahooImage(eventId: string, attempt: number, isFinalAttempt: boolean): Promise<boolean> {
@@ -183,21 +297,18 @@ export class QuakeIngestService {
       return true;
     }
 
-    const { imageUrl, detailUrl } = await this.yahooClient.findImage(event);
-    if (!imageUrl && !isFinalAttempt) {
-      this.logger.debug({ eventId, detailUrl, attempt }, "Yahoo quake image not available yet, retrying later");
+    const image = await this.yahooClient.findImage(event);
+    if (!image.imageUrl && !isFinalAttempt) {
+      this.logger.debug({ eventId, ...image, attempt }, "Yahoo quake image not available yet, retrying later");
       return false;
     }
 
     this.logger.info(
-      { eventId, detailUrl, imageUrl, attempt },
-      imageUrl ? "Attached Yahoo quake image" : "Yahoo quake image was not available"
+      { eventId, ...image, attempt },
+      image.imageUrl ? "Attached Yahoo quake image" : "Yahoo quake image was not available"
     );
-    const updated = await this.serialized(() => this.mergeService.markYahooChecked(eventId));
-    if (updated) {
-      await this.notificationService.notify(updated, { imageUrl, sourceUrl: detailUrl });
-    }
-    return imageUrl !== null;
+    await this.notifyIfChanged(await this.serialized(() => this.mergeService.applyYahooResult(eventId, image)));
+    return image.imageUrl !== null;
   }
 
   private async prune(): Promise<void> {

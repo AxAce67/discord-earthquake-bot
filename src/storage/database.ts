@@ -2,7 +2,6 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
-/** node:sqlite の薄いラッパー。同じ SQL の prepare 結果を使い回す。 */
 export class SqliteDatabase {
   private readonly db: DatabaseSync;
   private readonly statements = new Map<string, StatementSync>();
@@ -101,10 +100,29 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
     );
   `);
 
-  const notificationColumns = await db.all(`PRAGMA table_info(quake_notifications)`);
-  if (!notificationColumns.some((column) => column.name === "source_url")) {
-    db.exec(`ALTER TABLE quake_notifications ADD COLUMN source_url TEXT`);
-  }
+  await addMissingColumns(db, "quake_events", {
+    eew: "TEXT",
+    eew_event_id: "TEXT",
+    felt_areas: "TEXT NOT NULL DEFAULT '[]'",
+    last_issued_at: "INTEGER",
+    image_url: "TEXT",
+    source_url: "TEXT"
+  });
+  await addMissingColumns(db, "quake_notifications", {
+    source_url: "TEXT",
+    alert_state: "TEXT NOT NULL DEFAULT 'none'"
+  });
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_quake_events_eew_event_id ON quake_events (eew_event_id)`);
 
   return db;
+}
+
+/** Upgrades databases created by earlier versions. */
+async function addMissingColumns(db: SqliteDatabase, table: string, columns: Record<string, string>): Promise<void> {
+  const existing = new Set((await db.all(`PRAGMA table_info(${table})`)).map((column) => column.name));
+  for (const [name, definition] of Object.entries(columns)) {
+    if (!existing.has(name)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+    }
+  }
 }

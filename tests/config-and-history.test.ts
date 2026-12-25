@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickMostDetailed } from "../src/sources/jma-client.js";
+import { pickMostDetailed } from "../src/sources/p2pquake-history-client.js";
 import { KANAGAWA, quakeEvent, report, testConfig } from "./fixtures.js";
 
 describe("loadConfig", () => {

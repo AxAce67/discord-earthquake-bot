@@ -8,7 +8,7 @@ import {
 } from "../storage/repositories.js";
 import { createLogger } from "../utils/logger.js";
 import { P2PQuakeClient } from "../sources/p2pquake-client.js";
-import { JmaClient } from "../sources/jma-client.js";
+import { P2PQuakeHistoryClient } from "../sources/p2pquake-history-client.js";
 import { YahooImageClient } from "../sources/yahoo-image-client.js";
 import { QuakeMergeService } from "../services/quake-merge-service.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
@@ -39,7 +39,7 @@ export async function createAppContainer(): Promise<AppContainer> {
   const events = new QuakeEventRepository(database);
   const notifications = new QuakeNotificationRepository(database);
   const p2pquakeClient = new P2PQuakeClient(config, logger.child({ source: "p2pquake" }));
-  const jmaClient = new JmaClient(config, logger.child({ source: "jma" }));
+  const historyClient = new P2PQuakeHistoryClient(config, logger.child({ source: "p2pquake-history" }));
   const yahooClient = new YahooImageClient(config, logger.child({ source: "yahoo" }));
   const mergeService = new QuakeMergeService(events, logger.child({ service: "merge" }));
   const notificationService = new QuakeNotificationService(
@@ -51,7 +51,7 @@ export async function createAppContainer(): Promise<AppContainer> {
   const ingestService = new QuakeIngestService(
     config,
     p2pquakeClient,
-    jmaClient,
+    historyClient,
     yahooClient,
     events,
     mergeService,

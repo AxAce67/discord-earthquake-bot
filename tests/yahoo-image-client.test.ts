@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseYahooEarthquakeDetail, parseYahooEarthquakeListEntries } from "../src/sources/yahoo-image-client.js";
+import { parseYahooEarthquakeListEntries, parseYahooImageUrl } from "../src/sources/yahoo-image-client.js";
 
 describe("Yahoo earthquake parsers", () => {
   it("extracts list entries from Yahoo list HTML", () => {
@@ -35,7 +35,6 @@ describe("Yahoo earthquake parsers", () => {
       </html>
     `;
 
-    const detail = parseYahooEarthquakeDetail(html);
-    expect(detail.pointImageUrl).toBe("https://s.yimg.jp/images/weather/earthquake/20260309113622_point.png");
+    expect(parseYahooImageUrl(html)).toBe("https://s.yimg.jp/images/weather/earthquake/20260309113622_point.png");
   });
 });

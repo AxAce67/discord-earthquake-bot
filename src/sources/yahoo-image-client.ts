@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import type pino from "pino";
 import type { AppConfig } from "../config/env.js";
-import type { QuakeEvent, QuakeImageResult, YahooDetailPage, YahooListEntry } from "../types/quake.js";
+import type { QuakeEvent, QuakeImageResult, YahooListEntry } from "../types/quake.js";
 
 export class YahooImageClient {
   constructor(
@@ -10,7 +10,7 @@ export class YahooImageClient {
   ) {}
 
   async findImage(event: QuakeEvent): Promise<QuakeImageResult> {
-    // 一覧との照合には震源名が必須なので、判明するまでは取得しない。
+    // The list can only be matched by hypocenter name.
     if (event.hypocenterName === null) {
       return { imageUrl: null, detailUrl: null };
     }
@@ -25,8 +25,7 @@ export class YahooImageClient {
       }
 
       const detailHtml = await this.fetchText(candidate.detailPath);
-      const detail = parseYahooEarthquakeDetail(detailHtml);
-      const imageUrl = detail.pointImageUrl ?? detail.areaImageUrl;
+      const imageUrl = parseYahooImageUrl(detailHtml);
 
       return {
         imageUrl,
@@ -114,36 +113,19 @@ export function parseYahooEarthquakeListEntries(html: string, baseUrl: string): 
     .filter((entry): entry is YahooListEntry => entry !== null);
 }
 
-export function parseYahooEarthquakeDetail(html: string): YahooDetailPage {
+export function parseYahooImageUrl(html: string): string | null {
   const $ = cheerio.load(html);
-  const ogImage = $('meta[property="og:image"]').attr("content") ?? null;
   const images = $("img")
     .toArray()
     .map((element) => $(element).attr("src"))
     .filter((src): src is string => typeof src === "string");
 
-  const pointImageUrl = images.find((src) => src.includes("_point.png")) ?? ogImage;
-  const areaImageUrl = images.find((src) => src.includes("_area.png")) ?? null;
-  const rows = $("#eqinfdtl table").first().find("tr").toArray();
-  const map = new Map<string, string>();
-
-  for (const row of rows) {
-    const label = $(row).find("td").eq(0).text().trim();
-    const value = $(row).find("td").eq(1).text().trim();
-    if (label.length > 0) {
-      map.set(label, value);
-    }
-  }
-
-  return {
-    pointImageUrl,
-    areaImageUrl,
-    hypocenterName: map.get("震源地") ?? null,
-    occurredAt: parseYahooDate(map.get("発生時刻") ?? ""),
-    maxIntensity: parseYahooIntensity(map.get("最大震度") ?? ""),
-    magnitude: parseNullableNumber(map.get("マグニチュード") ?? ""),
-    depthKm: parseYahooDepth(map.get("深さ") ?? "")
-  };
+  return (
+    images.find((src) => src.includes("_point.png")) ??
+    $('meta[property="og:image"]').attr("content") ??
+    images.find((src) => src.includes("_area.png")) ??
+    null
+  );
 }
 
 function parseYahooDate(value: string): number | null {
@@ -193,13 +175,4 @@ function parseNullableNumber(value: string): number | null {
 
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function parseYahooDepth(value: string): number | null {
-  if (value === "ごく浅い") {
-    return 0;
-  }
-
-  const match = value.match(/(\d+)km/);
-  return match ? Number(match[1]) : null;
 }

@@ -10,7 +10,8 @@ import {
 import { QuakeConfigService } from "../services/quake-config-service.js";
 import { QuakeEventRepository } from "../storage/repositories.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
-import { formatScaleValue } from "../types/quake.js";
+import { dateTimeFormat, formatScaleValue } from "../ui/format.js";
+import { formatStatusLabel } from "../ui/quake-embed.js";
 
 const EPHEMERAL_FLAG = MessageFlags.Ephemeral as const;
 const MANAGER_SUBCOMMANDS: ReadonlySet<string> = new Set(["setup", "disable", "test"]);
@@ -41,12 +42,6 @@ export const quakeCommands = [
     )
     .setDMPermission(false)
 ].map((command) => command.toJSON());
-
-const dateTimeFormat = new Intl.DateTimeFormat("ja-JP", {
-  dateStyle: "medium",
-  timeStyle: "medium",
-  timeZone: "Asia/Tokyo"
-});
 
 export class QuakeCommandHandler {
   constructor(
@@ -158,7 +153,7 @@ export class QuakeCommandHandler {
       return;
     }
 
-    // 送信が 3 秒を超えると応答期限が切れるため、先に受け付けを返す。
+    // Interactions expire after 3 seconds.
     await interaction.deferReply({ flags: EPHEMERAL_FLAG });
     await this.notificationService.sendTestNotification(interaction.channel as TextChannel);
     await interaction.editReply({ content: "テスト通知を送信しました。" });
@@ -182,7 +177,7 @@ export class QuakeCommandHandler {
         name: `${dateTimeFormat.format(event.occurredAt)} / ${event.hypocenterName ?? "震源不明"}`,
         value: `最大震度: ${formatScaleValue(event.maxIntensity)}\nM${event.magnitude?.toFixed(1) ?? "?"} / 深さ ${
           event.depthKm !== null ? `${event.depthKm}km` : "不明"
-        }\n状態: ${event.status}`
+        }\n状態: ${formatStatusLabel(event)}`
       });
     }
 

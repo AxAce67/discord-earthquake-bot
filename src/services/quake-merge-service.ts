@@ -1,108 +1,25 @@
 import type pino from "pino";
 import { QuakeEventRepository } from "../storage/repositories.js";
-import type { QuakeEvent, QuakeEventDraft, QuakeSourceName, RawP2PQuakeEvent } from "../types/quake.js";
+import type { RawEewEvent, RawP2PQuakeEvent, RawUserquakeEvaluation } from "../types/p2pquake.js";
+import type { EewWarning, QuakeEvent, QuakeEventDraft, QuakeImageResult } from "../types/quake.js";
 import {
-  buildCanonicalEventId,
-  buildTemporaryEventKey,
+  createDraftFromRawP2PQuakeEvent,
+  createPreliminaryEvent,
   getIssueRank,
-  normalizeScale
-} from "../types/quake.js";
+  getStatusRank,
+  isPreliminary,
+  listFeltPrefectures,
+  normalizeHypocenterName
+} from "../domain/quake-event.js";
+import { MATCH_WINDOW_MS, isAlreadyReported, matchReport, matchWarning } from "../domain/quake-matching.js";
 import { parseP2PQuakeTimestamp } from "../utils/time.js";
 
-function normalizeHypocenterName(value: string | undefined): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
+const MAX_FELT_AREAS = 5;
 
-  const normalized = value.trim();
-  return normalized.length > 0 ? normalized : null;
-}
-
-function mapDraftStatus(issueType: string | null): QuakeEvent["status"] {
-  switch (issueType) {
-    case "ScalePrompt":
-      return "detected";
-    case "DetailScale":
-      return "final";
-    case "Destination":
-    case "ScaleAndDestination":
-    case "Foreign":
-    case "Other":
-      return "detailed";
-    default:
-      return "detected";
-  }
-}
-
-function statusRank(status: QuakeEvent["status"]): number {
-  switch (status) {
-    case "detected":
-      return 1;
-    case "detailed":
-      return 2;
-    case "final":
-      return 3;
-    default:
-      return 0;
-  }
-}
-
-export function createDraftFromRawP2PQuakeEvent(
-  raw: RawP2PQuakeEvent,
-  source: QuakeSourceName
-): QuakeEventDraft {
-  const occurredAt = parseP2PQuakeTimestamp(raw.earthquake?.time ?? raw.time);
-  const hypocenterName = normalizeHypocenterName(raw.earthquake?.hypocenter?.name);
-  const latitude =
-    raw.earthquake?.hypocenter?.latitude !== undefined && raw.earthquake.hypocenter.latitude > -200
-      ? raw.earthquake.hypocenter.latitude
-      : null;
-  const longitude =
-    raw.earthquake?.hypocenter?.longitude !== undefined && raw.earthquake.hypocenter.longitude > -200
-      ? raw.earthquake.hypocenter.longitude
-      : null;
-  const depthKm =
-    raw.earthquake?.hypocenter?.depth !== undefined && raw.earthquake.hypocenter.depth >= 0
-      ? raw.earthquake.hypocenter.depth
-      : null;
-  const magnitude =
-    raw.earthquake?.hypocenter?.magnitude !== undefined && raw.earthquake.hypocenter.magnitude >= 0
-      ? raw.earthquake.hypocenter.magnitude
-      : null;
-  const maxIntensity = normalizeScale(raw.earthquake?.maxScale ?? null);
-  const issueType = raw.issue?.type ?? null;
-
-  return {
-    temporaryEventKey: buildTemporaryEventKey({
-      occurredAt,
-      hypocenterName,
-      maxIntensity,
-      latitude,
-      longitude,
-      depthKm
-    }),
-    canonicalEventId: buildCanonicalEventId({
-      occurredAt,
-      hypocenterName,
-      latitude,
-      longitude,
-      depthKm,
-      magnitude,
-      maxIntensity
-    }),
-    occurredAt,
-    hypocenterName,
-    latitude,
-    longitude,
-    depthKm,
-    magnitude,
-    maxIntensity,
-    tsunamiStatus: raw.earthquake?.domesticTsunami ?? raw.earthquake?.foreignTsunami ?? null,
-    issueType,
-    status: mapDraftStatus(issueType),
-    source,
-    rawPayload: JSON.stringify(raw)
-  };
+export interface MergeResult {
+  event: QuakeEvent;
+  isNew: boolean;
+  changed: boolean;
 }
 
 function buildFallbackEventId(draft: QuakeEventDraft): string {
@@ -115,7 +32,7 @@ export class QuakeMergeService {
     private readonly logger: pino.Logger
   ) {}
 
-  async ingestFastEvent(raw: RawP2PQuakeEvent): Promise<{ event: QuakeEvent; isNew: boolean; changed: boolean }> {
+  async ingestFastEvent(raw: RawP2PQuakeEvent): Promise<MergeResult> {
     const draft = createDraftFromRawP2PQuakeEvent(raw, "p2pquake");
     const existing = await this.findBestMatch(draft);
     const merged = this.merge(existing, draft, raw.id ?? buildFallbackEventId(draft));
@@ -129,7 +46,7 @@ export class QuakeMergeService {
   async mergeAuthoritativeEvent(
     existingEventId: string,
     raw: RawP2PQuakeEvent
-  ): Promise<{ event: QuakeEvent; changed: boolean }> {
+  ): Promise<MergeResult> {
     const existing = await this.events.findById(existingEventId);
     if (!existing) {
       throw new Error(`Event ${existingEventId} not found`);
@@ -138,66 +55,120 @@ export class QuakeMergeService {
     const draft = createDraftFromRawP2PQuakeEvent(raw, "jma");
     const merged = this.merge(existing, draft, existing.id, true);
     await this.events.save(merged);
-    return { event: merged, changed: hasEventMeaningfulChanges(existing, merged) };
+    return { event: merged, isNew: false, changed: hasEventMeaningfulChanges(existing, merged) };
   }
 
-  async markYahooChecked(eventId: string): Promise<QuakeEvent | null> {
-    const event = await this.events.findById(eventId);
-    if (!event || event.sourcesSeen.includes("yahoo")) {
-      return event;
+  async ingestWarning(raw: RawEewEvent): Promise<MergeResult | null> {
+    const known = await this.events.findByEewEventId(raw.issue.eventId);
+    const serial = Number(raw.issue.serial);
+
+    if (raw.cancelled) {
+      if (!known?.eew || known.eew.cancelled) {
+        return null;
+      }
+      return this.saveChanges(known, {
+        eew: { ...known.eew, cancelled: true },
+        status: known.status === "warning" ? "cancelled" : known.status
+      });
     }
 
-    const updated: QuakeEvent = {
-      ...event,
-      sourcesSeen: [...event.sourcesSeen, "yahoo"],
-      updatedAt: Date.now()
+    if (!raw.earthquake || (known?.eew && (known.eew.cancelled || known.eew.serial >= serial))) {
+      return null;
+    }
+
+    const { hypocenter, condition, originTime } = raw.earthquake;
+    const isAssumed = condition === "仮定震源要素";
+    const hasLocation = !isAssumed && hypocenter?.latitude !== undefined && hypocenter.latitude > -200;
+    const occurredAt = parseP2PQuakeTimestamp(originTime);
+    const eew: EewWarning = {
+      eventId: raw.issue.eventId,
+      serial,
+      issuedAt: parseP2PQuakeTimestamp(raw.issue.time),
+      cancelled: false,
+      hypocenterName: isAssumed ? null : normalizeHypocenterName(hypocenter?.name),
+      latitude: hasLocation ? (hypocenter.latitude ?? null) : null,
+      longitude: hasLocation ? (hypocenter.longitude ?? null) : null,
+      areas: (raw.areas ?? []).map(({ pref, name }) => ({ pref, name }))
     };
-    await this.events.save(updated);
-    return updated;
+
+    const existing =
+      known ?? matchWarning(await this.events.findRecentCandidates(occurredAt, MATCH_WINDOW_MS), occurredAt, eew);
+    if (existing) {
+      return this.saveChanges(existing, {
+        eew,
+        ...(isPreliminary(existing) ? { status: "warning" as const, occurredAt } : {})
+      });
+    }
+
+    return this.saveNew({
+      ...createPreliminaryEvent(`eew:${eew.eventId}`, occurredAt, JSON.stringify(raw)),
+      status: "warning",
+      eew
+    });
+  }
+
+  async ingestUserquake(raw: RawUserquakeEvaluation): Promise<MergeResult | null> {
+    const id = `userquake:${raw.started_at}`;
+    const felt = listFeltPrefectures(raw);
+    const existing = await this.events.findById(id);
+    if (existing) {
+      const feltAreas = [...new Set([...existing.feltAreas, ...felt])].slice(0, MAX_FELT_AREAS);
+      if (existing.status !== "suspected" || feltAreas.length === existing.feltAreas.length) {
+        return null;
+      }
+      return this.saveChanges(existing, { feltAreas });
+    }
+
+    const startedAt = parseP2PQuakeTimestamp(raw.started_at);
+    if (isAlreadyReported(await this.events.findRecentCandidates(startedAt, MATCH_WINDOW_MS), startedAt)) {
+      return null;
+    }
+
+    return this.saveNew({
+      ...createPreliminaryEvent(id, startedAt, JSON.stringify(raw)),
+      status: "suspected",
+      feltAreas: felt.slice(0, MAX_FELT_AREAS)
+    });
+  }
+
+  async withdrawSuspected(eventId: string): Promise<QuakeEvent | null> {
+    const event = await this.events.findById(eventId);
+    if (event?.status !== "suspected") {
+      return null;
+    }
+    return (await this.saveChanges(event, { status: "withdrawn" })).event;
+  }
+
+  async applyYahooResult(eventId: string, result: QuakeImageResult): Promise<MergeResult | null> {
+    const event = await this.events.findById(eventId);
+    if (!event) {
+      return null;
+    }
+
+    return this.saveChanges(event, {
+      imageUrl: result.imageUrl ?? event.imageUrl,
+      sourceUrl: result.detailUrl ?? event.sourceUrl,
+      sourcesSeen: event.sourcesSeen.includes("yahoo") ? event.sourcesSeen : [...event.sourcesSeen, "yahoo"]
+    });
   }
 
   async findBestMatch(draft: QuakeEventDraft): Promise<QuakeEvent | null> {
-    const exactTemporary = await this.events.findByTemporaryEventKey(draft.temporaryEventKey);
-    if (exactTemporary) {
-      return exactTemporary;
-    }
-
-    const candidates = await this.events.findRecentCandidates(draft.occurredAt, 120000);
-    const exactCanonical =
-      candidates.find((candidate) => {
-        return draft.canonicalEventId !== null && candidate.canonicalEventId === draft.canonicalEventId;
-      }) ?? null;
-
-    if (exactCanonical) {
-      return exactCanonical;
-    }
-
     return (
-      candidates.find((candidate) => {
-        const sameName = candidate.hypocenterName !== null && candidate.hypocenterName === draft.hypocenterName;
-        const nearCoordinates =
-          candidate.latitude !== null &&
-          candidate.longitude !== null &&
-          draft.latitude !== null &&
-          draft.longitude !== null &&
-          Math.abs(candidate.latitude - draft.latitude) <= 0.3 &&
-          Math.abs(candidate.longitude - draft.longitude) <= 0.3;
-        const sameOccurredAt = Math.abs(candidate.occurredAt - draft.occurredAt) <= 60_000;
-        const compatibleIntensity =
-          candidate.maxIntensity === draft.maxIntensity ||
-          candidate.maxIntensity === null ||
-          draft.maxIntensity === null;
-        const missingLocationBridge =
-          candidate.hypocenterName === null ||
-          draft.hypocenterName === null ||
-          candidate.latitude === null ||
-          draft.latitude === null ||
-          candidate.longitude === null ||
-          draft.longitude === null;
-
-        return sameName || nearCoordinates || (sameOccurredAt && compatibleIntensity && missingLocationBridge);
-      }) ?? null
+      (await this.events.findByTemporaryEventKey(draft.temporaryEventKey)) ??
+      matchReport(await this.events.findRecentCandidates(draft.occurredAt, MATCH_WINDOW_MS), draft)
     );
+  }
+
+  private async saveNew(event: QuakeEvent): Promise<MergeResult> {
+    await this.events.save(event);
+    this.logger.info({ eventId: event.id, status: event.status }, "Created preliminary quake event");
+    return { event, isNew: true, changed: true };
+  }
+
+  private async saveChanges(existing: QuakeEvent, changes: Partial<QuakeEvent>): Promise<MergeResult> {
+    const event: QuakeEvent = { ...existing, ...changes, updatedAt: Date.now() };
+    await this.events.save(event);
+    return { event, isNew: false, changed: hasEventMeaningfulChanges(existing, event) };
   }
 
   private merge(
@@ -226,27 +197,44 @@ export class QuakeMergeService {
         rawFastPayload: draft.rawPayload,
         rawAuthoritativePayload: authoritative ? draft.rawPayload : null,
         sourcesSeen: [draft.source],
+        eew: null,
+        feltAreas: [],
+        lastIssuedAt: draft.issuedAt,
+        imageUrl: null,
+        sourceUrl: null,
         createdAt: now,
         updatedAt: now
       };
     }
 
+    // Reports can be resent or arrive out of order: older ones only fill gaps.
+    const isLatest =
+      existing.lastIssuedAt === null || draft.issuedAt === null || draft.issuedAt >= existing.lastIssuedAt;
+    const pick = <T>(current: T | null, incoming: T | null): T | null =>
+      isLatest ? (incoming ?? current) : (current ?? incoming);
+    const wasPreliminary = isPreliminary(existing);
+    const isLocated = existing.hypocenterName === null && draft.hypocenterName !== null;
+
     const merged: QuakeEvent = {
       ...existing,
-      canonicalEventId: draft.canonicalEventId ?? existing.canonicalEventId,
-      temporaryEventKey: draft.temporaryEventKey,
-      hypocenterName: draft.hypocenterName ?? existing.hypocenterName,
-      latitude: draft.latitude ?? existing.latitude,
-      longitude: draft.longitude ?? existing.longitude,
-      depthKm: draft.depthKm ?? existing.depthKm,
-      magnitude: draft.magnitude ?? existing.magnitude,
-      maxIntensity: draft.maxIntensity ?? existing.maxIntensity,
-      tsunamiStatus: draft.tsunamiStatus ?? existing.tsunamiStatus,
+      // Later reports are matched against the origin time, so replace the provisional detection time.
+      occurredAt: wasPreliminary || isLocated ? draft.occurredAt : existing.occurredAt,
+      canonicalEventId: pick(existing.canonicalEventId, draft.canonicalEventId),
+      temporaryEventKey: isLatest ? draft.temporaryEventKey : existing.temporaryEventKey,
+      hypocenterName: pick(existing.hypocenterName, draft.hypocenterName),
+      latitude: pick(existing.latitude, draft.latitude),
+      longitude: pick(existing.longitude, draft.longitude),
+      depthKm: pick(existing.depthKm, draft.depthKm),
+      magnitude: pick(existing.magnitude, draft.magnitude),
+      maxIntensity: pick(existing.maxIntensity, draft.maxIntensity),
+      tsunamiStatus: pick(existing.tsunamiStatus, draft.tsunamiStatus),
       issueType:
         getIssueRank(draft.issueType) >= getIssueRank(existing.issueType) ? draft.issueType : existing.issueType,
-      status: statusRank(draft.status) >= statusRank(existing.status) ? draft.status : existing.status,
+      status:
+        wasPreliminary || getStatusRank(draft.status) >= getStatusRank(existing.status) ? draft.status : existing.status,
       rawFastPayload: authoritative ? existing.rawFastPayload : draft.rawPayload,
       rawAuthoritativePayload: authoritative ? draft.rawPayload : existing.rawAuthoritativePayload,
+      lastIssuedAt: pick(existing.lastIssuedAt, draft.issuedAt),
       updatedAt: Date.now()
     };
 
@@ -269,13 +257,16 @@ const MEANINGFUL_FIELDS = [
   "maxIntensity",
   "tsunamiStatus",
   "issueType",
-  "status"
+  "status",
+  "imageUrl",
+  "sourceUrl"
 ] as const satisfies readonly (keyof QuakeEvent)[];
 
 function hasEventMeaningfulChanges(before: QuakeEvent, after: QuakeEvent): boolean {
-  // sourcesSeen は追加されるだけなので、件数の比較で足りる。
   return (
     before.sourcesSeen.length !== after.sourcesSeen.length ||
+    before.feltAreas.length !== after.feltAreas.length ||
+    JSON.stringify(before.eew) !== JSON.stringify(after.eew) ||
     MEANINGFUL_FIELDS.some((field) => before[field] !== after[field])
   );
 }

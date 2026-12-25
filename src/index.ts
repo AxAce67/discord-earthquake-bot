@@ -6,7 +6,7 @@ async function main(): Promise<void> {
 
   interactionHandler.register();
 
-  // リスナーがないと、接続エラーだけでプロセスが落ちる。
+  // Without a listener, a connection error would crash the process.
   client.on("error", (error) => logger.error({ err: error }, "Discord client error"));
 
   client.once("clientReady", () => {

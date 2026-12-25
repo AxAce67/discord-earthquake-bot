@@ -1,4 +1,10 @@
-import type { QuakeEvent, RawP2PQuakeEvent, RawP2PQuakeHypocenter } from "../src/types/quake.js";
+import type {
+  RawEewEvent,
+  RawP2PQuakeEvent,
+  RawP2PQuakeHypocenter,
+  RawUserquakeEvaluation
+} from "../src/types/p2pquake.js";
+import type { QuakeEvent } from "../src/types/quake.js";
 import { loadConfig, type AppConfig } from "../src/config/env.js";
 
 export function testConfig(env: Record<string, string> = {}): AppConfig {
@@ -8,7 +14,6 @@ export function testConfig(env: Record<string, string> = {}): AppConfig {
 const UNKNOWN_HYPOCENTER = { name: "", latitude: -200, longitude: -200, depth: -1, magnitude: -1 };
 export const KANAGAWA = { name: "神奈川県東部", latitude: 35.4, longitude: 139.6, depth: 20, magnitude: 4.3 };
 
-/** 2026/12/25 08:00 の地震で実際に届いた報の形を再現する。 */
 export function report(type: string, hypocenter: RawP2PQuakeHypocenter | null, maxScale = 30, id = type): RawP2PQuakeEvent {
   return {
     id,
@@ -43,8 +48,38 @@ export function quakeEvent(overrides: Partial<QuakeEvent> = {}): QuakeEvent {
     rawFastPayload: "{}",
     rawAuthoritativePayload: null,
     sourcesSeen: ["p2pquake"],
+    eew: null,
+    feltAreas: [],
+    lastIssuedAt: null,
+    imageUrl: null,
+    sourceUrl: null,
     createdAt: 1,
     updatedAt: 1,
+    ...overrides
+  };
+}
+
+export function warning(serial: number, overrides: Partial<RawEewEvent> = {}): RawEewEvent {
+  return {
+    id: `warning-${serial}`,
+    code: 556,
+    time: "2026/12/25 08:00:45.000",
+    cancelled: false,
+    issue: { time: "2026/12/25 08:00:44", eventId: "20261225080035", serial: String(serial) },
+    earthquake: { originTime: "2026/12/25 08:00:21", arrivalTime: "2026/12/25 08:00:35", hypocenter: KANAGAWA },
+    areas: [{ pref: "神奈川", name: "神奈川県東部" }],
+    ...overrides
+  };
+}
+
+export function userquake(overrides: Partial<RawUserquakeEvaluation> = {}): RawUserquakeEvaluation {
+  return {
+    id: "userquake-1",
+    code: 9611,
+    time: "2026/12/25 08:00:50.000",
+    started_at: "2026/12/25 08:00:45.011",
+    confidence: 0.98052,
+    area_confidences: { "270": { confidence: 1, count: 47 }, "151": { confidence: 0.01, count: 1 } },
     ...overrides
   };
 }

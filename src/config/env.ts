@@ -17,7 +17,7 @@ const commaSeparatedNumbers = z.preprocess((value) => {
     .map((entry) => Number(entry));
 }, z.array(z.number().int().nonnegative()).default([15000, 30000, 60000]));
 
-// z.coerce.boolean() は文字列 "false" も true にするため使わない。
+// z.coerce.boolean() would turn the string "false" into true.
 const booleanFlag = z.preprocess((value) => (value === "" ? undefined : value), z.stringbool().default(false));
 
 const envSchema = z.object({

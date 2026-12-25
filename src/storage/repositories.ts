@@ -6,24 +6,17 @@ import type {
   QuakeSummary,
   QuakeSourceName
 } from "../types/quake.js";
-import { createDefaultGuildQuakeSettings } from "../types/quake.js";
+import { createDefaultGuildQuakeSettings } from "../domain/quake-event.js";
 
-function parseSourcesSeen(value: unknown): QuakeSourceName[] {
+function parseJson<T>(value: unknown, fallback: T): T {
   if (typeof value !== "string" || value.length === 0) {
-    return [];
+    return fallback;
   }
 
   try {
-    const parsed = JSON.parse(value);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-
-    return parsed.filter((entry): entry is QuakeSourceName => {
-      return entry === "p2pquake" || entry === "jma" || entry === "yahoo";
-    });
+    return JSON.parse(value) as T;
   } catch {
-    return [];
+    return fallback;
   }
 }
 
@@ -64,7 +57,12 @@ function mapEvent(row: Record<string, unknown>): QuakeEvent {
     status: String(row.status) as QuakeEvent["status"],
     rawFastPayload: String(row.raw_fast_payload),
     rawAuthoritativePayload: toNullableString(row.raw_authoritative_payload),
-    sourcesSeen: parseSourcesSeen(row.sources_seen),
+    sourcesSeen: parseJson<QuakeSourceName[]>(row.sources_seen, []),
+    eew: parseJson<QuakeEvent["eew"]>(row.eew, null),
+    feltAreas: parseJson<string[]>(row.felt_areas, []),
+    lastIssuedAt: toNullableNumber(row.last_issued_at),
+    imageUrl: toNullableString(row.image_url),
+    sourceUrl: toNullableString(row.source_url),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at)
   };
@@ -80,6 +78,7 @@ function mapNotification(row: Record<string, unknown>): QuakeNotificationRecord 
     imageUrl: toNullableString(row.image_url),
     sourceUrl: toNullableString(row.source_url),
     imageStatus: String(row.image_status) as QuakeNotificationRecord["imageStatus"],
+    alertState: String(row.alert_state) as QuakeNotificationRecord["alertState"],
     updatedAt: Number(row.updated_at)
   };
 }
@@ -143,6 +142,19 @@ export class QuakeEventRepository {
     return row ? mapEvent(row) : null;
   }
 
+  async findByEewEventId(eewEventId: string): Promise<QuakeEvent | null> {
+    const row = await this.db.get(
+      `SELECT * FROM quake_events WHERE eew_event_id = ? ORDER BY updated_at DESC LIMIT 1`,
+      eewEventId
+    );
+    return row ? mapEvent(row) : null;
+  }
+
+  async listSuspected(): Promise<QuakeEvent[]> {
+    const rows = await this.db.all(`SELECT * FROM quake_events WHERE status = 'suspected'`);
+    return rows.map(mapEvent);
+  }
+
   async findRecentCandidates(occurredAt: number, windowMs: number): Promise<QuakeEvent[]> {
     const rows = await this.db.all(
       `SELECT * FROM quake_events WHERE occurred_at BETWEEN ? AND ? ORDER BY occurred_at DESC`,
@@ -172,12 +184,19 @@ export class QuakeEventRepository {
         raw_fast_payload,
         raw_authoritative_payload,
         sources_seen,
+        eew,
+        eew_event_id,
+        felt_areas,
+        last_issued_at,
+        image_url,
+        source_url,
         created_at,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         canonical_event_id = excluded.canonical_event_id,
         temporary_event_key = excluded.temporary_event_key,
+        occurred_at = excluded.occurred_at,
         hypocenter_name = excluded.hypocenter_name,
         latitude = excluded.latitude,
         longitude = excluded.longitude,
@@ -190,6 +209,12 @@ export class QuakeEventRepository {
         raw_fast_payload = excluded.raw_fast_payload,
         raw_authoritative_payload = excluded.raw_authoritative_payload,
         sources_seen = excluded.sources_seen,
+        eew = excluded.eew,
+        eew_event_id = excluded.eew_event_id,
+        felt_areas = excluded.felt_areas,
+        last_issued_at = excluded.last_issued_at,
+        image_url = excluded.image_url,
+        source_url = excluded.source_url,
         updated_at = excluded.updated_at`,
       event.id,
       event.canonicalEventId,
@@ -208,6 +233,12 @@ export class QuakeEventRepository {
       event.rawFastPayload,
       event.rawAuthoritativePayload,
       JSON.stringify(event.sourcesSeen),
+      event.eew ? JSON.stringify(event.eew) : null,
+      event.eew?.eventId ?? null,
+      JSON.stringify(event.feltAreas),
+      event.lastIssuedAt,
+      event.imageUrl,
+      event.sourceUrl,
       event.createdAt,
       event.updatedAt
     );
@@ -215,8 +246,10 @@ export class QuakeEventRepository {
 
   async listLatest(limit: number): Promise<QuakeSummary[]> {
     const rows = await this.db.all(
-      `SELECT id, occurred_at, hypocenter_name, depth_km, magnitude, max_intensity, status
-       FROM quake_events ORDER BY occurred_at DESC LIMIT ?`,
+      `SELECT id, occurred_at, hypocenter_name, depth_km, magnitude, max_intensity, issue_type, status
+       FROM quake_events
+       WHERE status NOT IN ('suspected', 'withdrawn', 'cancelled')
+       ORDER BY occurred_at DESC LIMIT ?`,
       limit
     );
     return rows.map((row) => ({
@@ -226,6 +259,7 @@ export class QuakeEventRepository {
       depthKm: toNullableNumber(row.depth_km),
       magnitude: toNullableNumber(row.magnitude),
       maxIntensity: toNullableNumber(row.max_intensity),
+      issueType: toNullableString(row.issue_type),
       status: String(row.status) as QuakeSummary["status"]
     }));
   }
@@ -267,8 +301,9 @@ export class QuakeNotificationRepository {
         image_url,
         source_url,
         image_status,
+        alert_state,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(event_id, guild_id) DO UPDATE SET
         channel_id = excluded.channel_id,
         message_id = excluded.message_id,
@@ -276,6 +311,7 @@ export class QuakeNotificationRepository {
         image_url = excluded.image_url,
         source_url = excluded.source_url,
         image_status = excluded.image_status,
+        alert_state = excluded.alert_state,
         updated_at = excluded.updated_at`,
       record.eventId,
       record.guildId,
@@ -285,6 +321,7 @@ export class QuakeNotificationRepository {
       record.imageUrl,
       record.sourceUrl,
       record.imageStatus,
+      record.alertState,
       record.updatedAt
     );
   }

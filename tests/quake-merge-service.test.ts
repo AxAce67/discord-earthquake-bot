@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import pino from "pino";
 import { createDatabase } from "../src/storage/database.js";
 import { QuakeEventRepository } from "../src/storage/repositories.js";
-import { QuakeMergeService, createDraftFromRawP2PQuakeEvent } from "../src/services/quake-merge-service.js";
-import type { RawP2PQuakeEvent } from "../src/types/quake.js";
+import { createDraftFromRawP2PQuakeEvent } from "../src/domain/quake-event.js";
+import { QuakeMergeService } from "../src/services/quake-merge-service.js";
+import type { RawP2PQuakeEvent } from "../src/types/p2pquake.js";
 
 function buildRawEvent(overrides: Partial<RawP2PQuakeEvent> = {}): RawP2PQuakeEvent {
   return {

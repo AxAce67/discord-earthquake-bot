@@ -1,9 +1,15 @@
 import WebSocket from "ws";
 import type pino from "pino";
 import type { AppConfig } from "../config/env.js";
-import type { RawP2PQuakeEvent } from "../types/quake.js";
+import type { P2PQuakeMessage } from "../types/p2pquake.js";
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
+
+export interface P2PQuakeHandlers {
+  onMessage: (message: P2PQuakeMessage) => Promise<void>;
+  /** Called on every connection, including reconnects. */
+  onConnected: () => void;
+}
 
 export class P2PQuakeClient {
   private socket: WebSocket | null = null;
@@ -15,9 +21,9 @@ export class P2PQuakeClient {
     private readonly logger: pino.Logger
   ) {}
 
-  start(onEvent: (event: RawP2PQuakeEvent) => Promise<void>): void {
+  start(handlers: P2PQuakeHandlers): void {
     this.isStopping = false;
-    this.connect(onEvent);
+    this.connect(handlers);
   }
 
   async stop(): Promise<void> {
@@ -34,7 +40,7 @@ export class P2PQuakeClient {
     }
   }
 
-  private connect(onEvent: (event: RawP2PQuakeEvent) => Promise<void>): void {
+  private connect(handlers: P2PQuakeHandlers): void {
     this.logger.info({ url: this.config.P2PQUAKE_WS_URL }, "Connecting to P2PQuake websocket");
     const socket = new WebSocket(this.config.P2PQUAKE_WS_URL);
     this.socket = socket;
@@ -42,10 +48,11 @@ export class P2PQuakeClient {
     socket.on("open", () => {
       this.logger.info("P2PQuake websocket connected");
       this.startHeartbeat(socket);
+      handlers.onConnected();
     });
 
     socket.on("message", (data) => {
-      void this.handleMessage(data.toString(), onEvent);
+      void this.handleMessage(data.toString(), handlers);
     });
 
     socket.on("error", (error) => {
@@ -55,12 +62,11 @@ export class P2PQuakeClient {
     socket.on("close", (code) => {
       this.logger.warn({ code }, "P2PQuake websocket closed");
       if (!this.isStopping) {
-        this.scheduleReconnect(onEvent);
+        this.scheduleReconnect(handlers);
       }
     });
   }
 
-  /** 応答のない接続を切断する。切断されると close イベントから再接続が始まる。 */
   private startHeartbeat(socket: WebSocket): void {
     let isAlive = true;
     socket.on("pong", () => {
@@ -79,20 +85,20 @@ export class P2PQuakeClient {
     socket.once("close", () => clearInterval(timer));
   }
 
-  private scheduleReconnect(onEvent: (event: RawP2PQuakeEvent) => Promise<void>): void {
+  private scheduleReconnect(handlers: P2PQuakeHandlers): void {
     if (this.reconnectTimer) {
       return;
     }
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      this.connect(onEvent);
+      this.connect(handlers);
     }, this.config.P2PQUAKE_RECONNECT_DELAY_MS);
   }
 
   private async handleMessage(
     message: string,
-    onEvent: (event: RawP2PQuakeEvent) => Promise<void>
+    handlers: P2PQuakeHandlers
   ): Promise<void> {
     let parsed: unknown;
 
@@ -107,29 +113,21 @@ export class P2PQuakeClient {
       return;
     }
 
-    const event = parsed as RawP2PQuakeEvent;
+    const event = parsed as P2PQuakeMessage;
     if (this.config.P2PQUAKE_LOG_INCOMING) {
       this.logger.info(
         {
           code: event.code,
           id: event.id ?? null,
-          issueType: event.issue?.type ?? null,
-          issueSource: event.issue?.source ?? null,
-          earthquakeTime: event.earthquake?.time ?? null,
           receivedTime: event.time ?? null,
-          hypocenterName: event.earthquake?.hypocenter?.name ?? null,
-          maxScale: event.earthquake?.maxScale ?? null
+          issue: "issue" in event ? event.issue : null
         },
         "Observed incoming P2PQuake websocket event"
       );
     }
 
-    if (event.code !== 551 || !event.earthquake || !event.issue) {
-      return;
-    }
-
     try {
-      await onEvent(event);
+      await handlers.onMessage(event);
     } catch (error) {
       this.logger.error({ err: error, id: event.id ?? null }, "Failed to handle P2PQuake event");
     }
