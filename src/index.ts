@@ -2,12 +2,18 @@ import { createAppContainer } from "./app/container.js";
 
 async function main(): Promise<void> {
   const container = await createAppContainer();
-  const { client, config, ingestService, interactionHandler, logger, database } = container;
+  const { client, config, configService, ingestService, interactionHandler, logger, database } = container;
 
   interactionHandler.register();
 
   // Without a listener, a connection error would crash the process.
   client.on("error", (error) => logger.error({ err: error }, "Discord client error"));
+
+  client.on("guildDelete", (guild) => {
+    void configService
+      .update(guild.id, { enabled: false })
+      .catch((error) => logger.error({ err: error, guildId: guild.id }, "Failed to disable a removed guild"));
+  });
 
   client.once("clientReady", () => {
     logger.info({ user: client.user?.tag }, "Discord quake bot is ready");

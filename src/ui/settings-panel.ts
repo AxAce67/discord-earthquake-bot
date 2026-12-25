@@ -15,6 +15,7 @@ export const PANEL_IDS = {
   channel: "quake-settings:channel",
   threshold: "quake-settings:threshold",
   shaking: "quake-settings:shaking",
+  tsunami: "quake-settings:tsunami",
   enabled: "quake-settings:enabled",
   test: "quake-settings:test"
 } as const;
@@ -38,7 +39,8 @@ export function buildSettingsEmbed(settings: GuildQuakeSettings): EmbedBuilder {
         value: settings.notifyShaking
           ? "オン: 気象庁の発表前に知らせます。震度が分かる前なので、「通知する震度」に関係なく届きます。"
           : "オフ: 気象庁の発表と緊急地震速報だけを知らせます。"
-      }
+      },
+      { name: "津波の警報・注意報", value: settings.notifyTsunami ? "オン" : "オフ" }
     )
     .setFooter({ text: "緊急地震速報（警報）は震度5弱以上として扱います" });
 }
@@ -65,6 +67,10 @@ export function buildSettingsPanel(settings: GuildQuakeSettings) {
     new ButtonBuilder()
       .setCustomId(PANEL_IDS.shaking)
       .setLabel(settings.notifyShaking ? "揺れ検知をオフにする" : "揺れ検知をオンにする")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(PANEL_IDS.tsunami)
+      .setLabel(settings.notifyTsunami ? "津波をオフにする" : "津波をオンにする")
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId(PANEL_IDS.test)

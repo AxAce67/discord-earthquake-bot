@@ -5,6 +5,7 @@ import { createDatabase } from "../src/storage/database.js";
 import { GuildSettingsRepository, QuakeNotificationRepository } from "../src/storage/repositories.js";
 import { QuakeNotificationService } from "../src/services/quake-notification-service.js";
 import type { QuakeEvent } from "../src/types/quake.js";
+import type { TsunamiEvent, TsunamiGrade } from "../src/types/tsunami.js";
 import { quakeEvent } from "./fixtures.js";
 
 function fakeChannel(id: string) {
@@ -33,6 +34,7 @@ describe("QuakeNotificationService", () => {
       enabled: true,
       thresholdIntensity: 0,
       notifyShaking: true,
+      notifyTsunami: true,
       imageMode: "yahoo_best_effort",
       updatedAt: 1
     });
@@ -165,5 +167,34 @@ describe("QuakeNotificationService", () => {
     await notify(quakeEvent({ status: "detected", maxIntensity: 30 }));
     expect(channels.a!.messages.edit).toHaveBeenCalledTimes(1);
     expect(channels.b!.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("replies when a tsunami alert is raised or lifted, but not when it is lowered", async () => {
+    const send = async (issuedAt: number, grade: TsunamiGrade, cancelled = false) => {
+      const areas = [{ name: "福島県", grade, arrival: null, height: null }];
+      await service.notifyTsunami({ id: "tsunami:1", issuedAt, cancelled, areas, updatedAt: 1 } satisfies TsunamiEvent);
+      await service.idle();
+    };
+    const replies = () => channels.a!.send.mock.calls.length - 1;
+
+    await send(1, "watch");
+    await send(2, "major");
+    expect(replies()).toBe(1);
+    await send(3, "watch");
+    expect(replies()).toBe(1);
+    await send(4, "watch", true);
+    expect(replies()).toBe(2);
+    expect(channels.a!.messages.edit).toHaveBeenCalledTimes(3);
+  });
+
+  it("follows the tsunami setting regardless of the intensity threshold", async () => {
+    await settings.save({ ...(await settings.load("guild-a")), thresholdIntensity: 70 });
+    await enable("guild-b", "b");
+    await settings.save({ ...(await settings.load("guild-b")), notifyTsunami: false });
+    const areas = [{ name: "福島県", grade: "watch" as const, arrival: null, height: null }];
+    await service.notifyTsunami({ id: "tsunami:1", issuedAt: 1, cancelled: false, areas, updatedAt: 1 });
+    await service.idle();
+    expect(channels.a!.send).toHaveBeenCalledTimes(1);
+    expect(channels.b!.send).not.toHaveBeenCalled();
   });
 });

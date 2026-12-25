@@ -73,6 +73,9 @@ export class SettingsPanelHandler {
     if (interaction.customId === PANEL_IDS.shaking) {
       return { notifyShaking: !current.notifyShaking };
     }
+    if (interaction.customId === PANEL_IDS.tsunami) {
+      return { notifyTsunami: !current.notifyTsunami };
+    }
 
     if (current.enabled) {
       return { enabled: false };

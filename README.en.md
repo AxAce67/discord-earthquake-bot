@@ -13,7 +13,8 @@ A Discord bot for earthquake alerts in Japan. It posts one message per earthquak
 - Announces Earthquake Early Warnings (alerts) and their cancellations
 - Updates the same message from the first intensity report to the final details
 - Also replies to the message for warnings and cancellations, because edits do not trigger notifications
-- Recovers reports missed while disconnected
+- Announces tsunami warnings and advisories, along with changes and cancellations
+- Recovers information missed while disconnected, and keeps reporting earthquakes from JMA data if P2PQuake goes down
 - Attaches the intensity map from Yahoo! JAPAN Weather & Disaster
 
 ## Notification stages
@@ -27,6 +28,12 @@ A Discord bot for earthquake alerts in Japan. It posts one message per earthquak
 Weak earthquakes are often not detected from user reports. In that case, the JMA announcement is the first notification.
 
 Shaking alerts are sent before any intensity is known, so the minimum intensity setting does not apply to them. You can turn them off with `/quake settings`.
+
+### Tsunami
+
+Tsunami warnings and advisories are posted separately from earthquakes. The same message is updated from issue to cancellation, with a reply when the level is raised or the alert is lifted. The minimum intensity setting does not affect them.
+
+Tsunami information comes only from P2PQuake, so none arrives while P2PQuake is down.
 
 ## Setup
 
@@ -46,7 +53,7 @@ Invite the bot with the `bot` and `applications.commands` scopes and these permi
 | Command | Description | Required permission |
 |---|---|---|
 | `/quake setup` | Send alerts to the current channel | Manage Server |
-| `/quake settings` | Set the channel, minimum intensity and shaking alerts | Manage Server |
+| `/quake settings` | Set the channel, minimum intensity, shaking alerts and tsunami alerts | Manage Server |
 | `/quake disable` | Turn alerts off | Manage Server |
 | `/quake test` | Send a test alert | Manage Server |
 | `/quake status` | Show the current settings | None |
@@ -62,7 +69,7 @@ Only `DISCORD_TOKEN` and `DISCORD_CLIENT_ID` are required. See [.env.example](.e
 | `LOG_LEVEL` | Log verbosity |
 | `P2PQUAKE_LOG_INCOMING` | Set to `true` to log every incoming message |
 | `YAHOO_IMAGE_RETRY_DELAYS_MS` | When to try fetching the image, in milliseconds after a report arrives |
-| `AUTHORITATIVE_RESOLVE_DELAYS_MS` | When to try fetching missing details, in milliseconds after a report arrives |
+| `JMA_POLL_INTERVAL_MS` | How often to check JMA data, in milliseconds |
 
 ## Development
 
@@ -75,8 +82,8 @@ npm start       # Run the compiled bot
 
 | Directory | Role |
 |---|---|
-| `src/sources` | Fetching from P2PQuake and Yahoo |
-| `src/domain` | Matching earthquakes and deciding their stage |
+| `src/sources` | Fetching from P2PQuake, JMA and Yahoo |
+| `src/domain` | Matching earthquakes, deciding their stage and interpreting tsunami data |
 | `src/services` | Receiving, merging and notifying |
 | `src/storage` | SQLite persistence |
 | `src/ui` | Discord message formatting |
@@ -84,5 +91,6 @@ npm start       # Run the compiled bot
 
 ## Data sources
 
-- [P2PQuake](https://www.p2pquake.net/) (earthquake reports and early warnings are based on JMA announcements)
+- [Japan Meteorological Agency](https://www.jma.go.jp/bosai/map.html#contents=earthquake_map) (earthquake data, reformatted for display)
+- [P2PQuake](https://www.p2pquake.net/) (earthquake, tsunami and early warning information is based on JMA announcements)
 - [Yahoo! JAPAN Weather & Disaster](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/) (intensity maps)

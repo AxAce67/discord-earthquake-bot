@@ -15,7 +15,7 @@ const commaSeparatedNumbers = z.preprocess((value) => {
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0)
     .map((entry) => Number(entry));
-}, z.array(z.number().int().nonnegative()).default([15000, 30000, 60000]));
+}, z.array(z.number().int().nonnegative()));
 
 // z.coerce.boolean() would turn the string "false" into true.
 const booleanFlag = z.preprocess((value) => (value === "" ? undefined : value), z.stringbool().default(false));
@@ -36,7 +36,9 @@ const envSchema = z.object({
   YAHOO_IMAGE_RETRY_DELAYS_MS: commaSeparatedNumbers.default([
     2000, 4000, 6000, 8000, 10000, 15000, 20000, 30000, 45000, 60000, 90000, 120000
   ]),
-  AUTHORITATIVE_RESOLVE_DELAYS_MS: commaSeparatedNumbers
+  JMA_LIST_URL: z.string().url().default("https://www.jma.go.jp/bosai/quake/data/list.json"),
+  JMA_HTTP_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+  JMA_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(60000)
 });
 
 export type AppConfig = z.infer<typeof envSchema>;

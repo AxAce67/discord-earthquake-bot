@@ -2,7 +2,7 @@ import { GuildSettingsRepository } from "../storage/repositories.js";
 import type { GuildQuakeSettings } from "../types/quake.js";
 
 export type GuildSettingsChanges = Partial<
-  Pick<GuildQuakeSettings, "enabled" | "channelId" | "thresholdIntensity" | "notifyShaking">
+  Pick<GuildQuakeSettings, "enabled" | "channelId" | "thresholdIntensity" | "notifyShaking" | "notifyTsunami">
 >;
 
 export class QuakeConfigService {

@@ -12,6 +12,7 @@ export function createDefaultGuildQuakeSettings(guildId: string): GuildQuakeSett
     channelId: null,
     thresholdIntensity: 0,
     notifyShaking: true,
+    notifyTsunami: true,
     imageMode: "yahoo_best_effort",
     updatedAt: Date.now()
   };
@@ -215,6 +216,7 @@ export function createPreliminaryEvent(id: string, occurredAt: number, rawPayloa
     id,
     canonicalEventId: null,
     temporaryEventKey: id,
+    jmaEventId: null,
     sourceFirst: "p2pquake",
     occurredAt,
     hypocenterName: null,

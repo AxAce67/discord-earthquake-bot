@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type pino from "pino";
 import {
   ChannelType,
@@ -9,65 +8,24 @@ import {
   type TextChannel
 } from "discord.js";
 import { GuildSettingsRepository, QuakeNotificationRepository } from "../storage/repositories.js";
-import type { QuakeAlertState, QuakeEvent, QuakeNotificationRecord } from "../types/quake.js";
-import { hasActiveWarning } from "../domain/quake-event.js";
+import type { QuakeEvent } from "../types/quake.js";
+import type { TsunamiEvent } from "../types/tsunami.js";
 import { buildQuakeEmbed } from "../ui/quake-embed.js";
 import { KeyedQueue } from "../utils/async.js";
 import { DeliveryQueue } from "../utils/delivery-queue.js";
+import { createQuakeNotice, createTsunamiNotice, type Notice } from "./notices.js";
 
 const DELIVERY_CONCURRENCY = 20;
-/** Warnings are issued when intensity 5-lower or more is expected. */
-const WARNING_INTENSITY = 45;
-
 const PRIORITY = { update: 0, first: 1, alert: 2 } as const;
-
-const ALERT_MESSAGES: Record<Exclude<QuakeAlertState, "none">, string> = {
-  warning: "⚠️ **緊急地震速報（警報）が発表されました。強い揺れに警戒してください。**",
-  cancelled: "緊急地震速報（警報）は取り消されました。"
-};
 
 interface Delivery {
   guildId: string;
   channelId: string;
-  event: QuakeEvent;
+  notice: Notice;
 }
 
 function isSendableChannel(channel: unknown): channel is TextChannel {
   return !!channel && typeof channel === "object" && "type" in channel && channel.type === ChannelType.GuildText;
-}
-
-function determineUpdateReason(event: QuakeEvent, existing: QuakeNotificationRecord | null): string {
-  if (!existing) {
-    return "初報";
-  }
-
-  if (event.imageUrl && existing.imageUrl !== event.imageUrl) {
-    return "画像追加";
-  }
-
-  if (event.issueType === "Destination" || event.issueType === "ScaleAndDestination") {
-    return "震源更新";
-  }
-
-  if (event.status === "final" || event.issueType === "DetailScale") {
-    return "詳細更新";
-  }
-
-  return "情報更新";
-}
-
-/** Ignores the timestamp and update reason, which change on every update. */
-function hashVisibleContent(event: QuakeEvent): string {
-  const { timestamp: _timestamp, ...content } = buildQuakeEmbed(event, "-").toJSON();
-  return createHash("sha256").update(JSON.stringify(content)).digest("hex");
-}
-
-/** Edits do not ping anyone, so warnings and cancellations also need a reply. */
-function nextAlert(event: QuakeEvent, current: QuakeAlertState): Exclude<QuakeAlertState, "none"> | null {
-  if (hasActiveWarning(event)) {
-    return current === "none" ? "warning" : null;
-  }
-  return event.eew?.cancelled && current === "warning" ? "cancelled" : null;
 }
 
 export class QuakeNotificationService {
@@ -75,8 +33,8 @@ export class QuakeNotificationService {
   private readonly deliveries = new DeliveryQueue<Delivery>(
     DELIVERY_CONCURRENCY,
     (delivery) => this.deliver(delivery),
-    (error, { guildId, channelId, event }) =>
-      this.logger.error({ err: error, guildId, channelId, eventId: event.id }, "Failed to deliver quake notification")
+    (error, { guildId, channelId, notice }) =>
+      this.logger.error({ err: error, guildId, channelId, noticeId: notice.id }, "Failed to deliver notification")
   );
 
   constructor(
@@ -87,7 +45,11 @@ export class QuakeNotificationService {
   ) {}
 
   notify(event: QuakeEvent): Promise<void> {
-    return this.publishQueue.run(event.id, () => this.enqueue(event));
+    return this.publish(createQuakeNotice(event));
+  }
+
+  notifyTsunami(tsunami: TsunamiEvent): Promise<void> {
+    return this.publish(createTsunamiNotice(tsunami));
   }
 
   idle(): Promise<void> {
@@ -99,6 +61,7 @@ export class QuakeNotificationService {
     const event: QuakeEvent = {
       id: "test-event",
       canonicalEventId: "test-event",
+      jmaEventId: null,
       temporaryEventKey: "test-event",
       sourceFirst: "p2pquake",
       occurredAt: now,
@@ -126,47 +89,48 @@ export class QuakeNotificationService {
     await channel.send({ embeds: [buildQuakeEmbed(event, "テスト")] });
   }
 
-  private async enqueue(event: QuakeEvent): Promise<void> {
+  private publish(notice: Notice): Promise<void> {
+    return this.publishQueue.run(notice.id, () => this.enqueue(notice));
+  }
+
+  private async enqueue(notice: Notice): Promise<void> {
     const [guildSettings, records] = await Promise.all([
       this.settings.listEnabled(),
-      this.notifications.listByEvent(event.id)
+      this.notifications.listByEvent(notice.id)
     ]);
     const recordsByGuild = new Map(records.map((record) => [record.guildId, record]));
-    const intensity = Math.max(event.maxIntensity ?? 0, hasActiveWarning(event) ? WARNING_INTENSITY : 0);
 
-    for (const { guildId, channelId, thresholdIntensity, notifyShaking } of guildSettings) {
-      const key = `${event.id}:${guildId}`;
+    for (const settings of guildSettings) {
+      const { guildId, channelId } = settings;
+      const key = `${notice.id}:${guildId}`;
       const record = recordsByGuild.get(guildId);
-      // Keep updating anything already sent, even below the threshold.
+      // Keep updating anything already sent, even if the settings would no longer select it.
       const isTracked = record !== undefined || this.deliveries.has(key);
-      // Shaking is reported before any intensity is known, so the threshold cannot apply to it.
-      const isWanted = event.status === "suspected" ? notifyShaking : intensity >= thresholdIntensity;
-      if (!channelId || (!isTracked && !isWanted)) {
+      if (!channelId || (!isTracked && !notice.isWanted(settings))) {
         continue;
       }
 
-      const isAlert = event.status === "warning" || nextAlert(event, record?.alertState ?? "none") !== null;
+      const isAlert = notice.isUrgent || (record && notice.nextAlert(record.alertState) !== null);
       const priority = isAlert ? PRIORITY.alert : record ? PRIORITY.update : PRIORITY.first;
-      this.deliveries.push(key, { guildId, channelId, event }, priority);
+      this.deliveries.push(key, { guildId, channelId, notice }, priority);
     }
   }
 
-  private async deliver({ guildId, channelId, event }: Delivery): Promise<void> {
-    const existing = await this.notifications.load(event.id, guildId);
-    if (!existing && (event.status === "withdrawn" || event.status === "cancelled")) {
+  private async deliver({ guildId, channelId, notice }: Delivery): Promise<void> {
+    const existing = await this.notifications.load(notice.id, guildId);
+    if (!existing && !notice.canStart) {
       return;
     }
 
-    const renderHash = hashVisibleContent(event);
-    const alert = existing ? nextAlert(event, existing.alertState) : null;
-    const isUnchanged = existing?.lastRenderHash === renderHash;
+    const alert = existing ? notice.nextAlert(existing.alertState) : null;
+    const isUnchanged = existing?.lastRenderHash === notice.fingerprint;
     if (isUnchanged && !alert) {
       return;
     }
 
     const channel = await this.client.channels.fetch(channelId).catch(() => null);
     if (!isSendableChannel(channel)) {
-      this.logger.warn({ guildId, channelId }, "Configured quake notification channel is not sendable");
+      this.logger.warn({ guildId, channelId }, "Configured notification channel is not sendable");
       return;
     }
 
@@ -174,36 +138,36 @@ export class QuakeNotificationService {
     if (existing && alert && isSameChannel) {
       // Reply and record it before editing, so a failed edit cannot repeat the alert.
       await channel.send({
-        content: ALERT_MESSAGES[alert],
+        content: alert.message,
         reply: { messageReference: existing.messageId, failIfNotExists: false },
         allowedMentions: { parse: [], repliedUser: false }
       });
-      existing.alertState = alert;
+      existing.alertState = alert.state;
       await this.notifications.save(existing);
       if (isUnchanged) {
         return;
       }
     }
 
-    const embed = buildQuakeEmbed(event, determineUpdateReason(event, existing));
+    const embed = notice.render(existing);
     const edited = isSameChannel && (await this.tryEdit(channel, existing.messageId, embed));
     const messageId = edited ? existing.messageId : (await channel.send({ embeds: [embed] })).id;
 
     await this.notifications.save({
-      eventId: event.id,
+      eventId: notice.id,
       guildId,
       channelId,
       messageId,
-      lastRenderHash: renderHash,
-      imageUrl: event.imageUrl,
-      sourceUrl: event.sourceUrl,
-      imageStatus: event.imageUrl ? "attached" : "pending",
-      alertState: hasActiveWarning(event) ? "warning" : (existing?.alertState ?? "none"),
+      lastRenderHash: notice.fingerprint,
+      imageUrl: notice.imageUrl,
+      sourceUrl: notice.sourceUrl,
+      imageStatus: notice.imageUrl ? "attached" : "pending",
+      alertState: notice.settledState(existing?.alertState ?? "none"),
       updatedAt: Date.now()
     });
     this.logger.info(
-      { guildId, eventId: event.id, messageId, status: event.status },
-      edited ? "Updated quake notification" : existing ? "Recreated quake notification" : "Sent quake notification"
+      { guildId, noticeId: notice.id, messageId },
+      edited ? "Updated notification" : existing ? "Recreated notification" : "Sent notification"
     );
   }
 

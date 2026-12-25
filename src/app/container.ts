@@ -4,15 +4,18 @@ import { createDatabase, type SqliteDatabase } from "../storage/database.js";
 import {
   GuildSettingsRepository,
   QuakeEventRepository,
-  QuakeNotificationRepository
+  QuakeNotificationRepository,
+  TsunamiRepository
 } from "../storage/repositories.js";
 import { createLogger } from "../utils/logger.js";
 import { P2PQuakeClient } from "../sources/p2pquake-client.js";
+import { JmaClient } from "../sources/jma-client.js";
 import { P2PQuakeHistoryClient } from "../sources/p2pquake-history-client.js";
 import { YahooImageClient } from "../sources/yahoo-image-client.js";
 import { QuakeMergeService } from "../services/quake-merge-service.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
 import { QuakeIngestService } from "../services/quake-ingest-service.js";
+import { TsunamiService } from "../services/tsunami-service.js";
 import { QuakeConfigService } from "../services/quake-config-service.js";
 import { QuakeCommandHandler } from "../commands/quake-command-handler.js";
 import { SettingsPanelHandler } from "../commands/settings-panel-handler.js";
@@ -21,6 +24,7 @@ import { InteractionHandler } from "../interactions/interaction-handler.js";
 export interface AppContainer {
   config: AppConfig;
   client: Client;
+  configService: QuakeConfigService;
   database: SqliteDatabase;
   ingestService: QuakeIngestService;
   interactionHandler: InteractionHandler;
@@ -40,7 +44,8 @@ export async function createAppContainer(): Promise<AppContainer> {
   const events = new QuakeEventRepository(database);
   const notifications = new QuakeNotificationRepository(database);
   const p2pquakeClient = new P2PQuakeClient(config, logger.child({ source: "p2pquake" }));
-  const historyClient = new P2PQuakeHistoryClient(config, logger.child({ source: "p2pquake-history" }));
+  const historyClient = new P2PQuakeHistoryClient(config);
+  const jmaClient = new JmaClient(config);
   const yahooClient = new YahooImageClient(config, logger.child({ source: "yahoo" }));
   const mergeService = new QuakeMergeService(events, logger.child({ service: "merge" }));
   const notificationService = new QuakeNotificationService(
@@ -53,9 +58,11 @@ export async function createAppContainer(): Promise<AppContainer> {
     config,
     p2pquakeClient,
     historyClient,
+    jmaClient,
     yahooClient,
     events,
     mergeService,
+    new TsunamiService(new TsunamiRepository(database)),
     notificationService,
     logger.child({ service: "ingest" })
   );
@@ -72,6 +79,7 @@ export async function createAppContainer(): Promise<AppContainer> {
   return {
     config,
     client,
+    configService,
     database,
     ingestService,
     interactionHandler,

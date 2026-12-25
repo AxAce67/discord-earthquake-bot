@@ -2,10 +2,11 @@ import type { SqliteDatabase } from "./database.js";
 import type {
   GuildQuakeSettings,
   QuakeEvent,
-  QuakeNotificationRecord,
+  NotificationRecord,
   QuakeSummary,
   QuakeSourceName
 } from "../types/quake.js";
+import type { TsunamiArea, TsunamiEvent } from "../types/tsunami.js";
 import { createDefaultGuildQuakeSettings } from "../domain/quake-event.js";
 
 function parseJson<T>(value: unknown, fallback: T): T {
@@ -35,6 +36,7 @@ function mapSettings(row: Record<string, unknown>): GuildQuakeSettings {
     channelId: toNullableString(row.channel_id),
     thresholdIntensity: Number(row.threshold_intensity ?? 0),
     notifyShaking: Number(row.notify_shaking) === 1,
+    notifyTsunami: Number(row.notify_tsunami) === 1,
     imageMode: "yahoo_best_effort",
     updatedAt: Number(row.updated_at)
   };
@@ -59,6 +61,7 @@ function mapEvent(row: Record<string, unknown>): QuakeEvent {
     rawFastPayload: String(row.raw_fast_payload),
     rawAuthoritativePayload: toNullableString(row.raw_authoritative_payload),
     sourcesSeen: parseJson<QuakeSourceName[]>(row.sources_seen, []),
+    jmaEventId: toNullableString(row.jma_event_id),
     eew: parseJson<QuakeEvent["eew"]>(row.eew, null),
     feltAreas: parseJson<string[]>(row.felt_areas, []),
     lastIssuedAt: toNullableNumber(row.last_issued_at),
@@ -69,7 +72,7 @@ function mapEvent(row: Record<string, unknown>): QuakeEvent {
   };
 }
 
-function mapNotification(row: Record<string, unknown>): QuakeNotificationRecord {
+function mapNotification(row: Record<string, unknown>): NotificationRecord {
   return {
     eventId: String(row.event_id),
     guildId: String(row.guild_id),
@@ -78,8 +81,8 @@ function mapNotification(row: Record<string, unknown>): QuakeNotificationRecord 
     lastRenderHash: String(row.last_render_hash),
     imageUrl: toNullableString(row.image_url),
     sourceUrl: toNullableString(row.source_url),
-    imageStatus: String(row.image_status) as QuakeNotificationRecord["imageStatus"],
-    alertState: String(row.alert_state) as QuakeNotificationRecord["alertState"],
+    imageStatus: String(row.image_status) as NotificationRecord["imageStatus"],
+    alertState: String(row.alert_state) as NotificationRecord["alertState"],
     updatedAt: Number(row.updated_at)
   };
 }
@@ -110,14 +113,16 @@ export class GuildSettingsRepository {
         channel_id,
         threshold_intensity,
         notify_shaking,
+        notify_tsunami,
         image_mode,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(guild_id) DO UPDATE SET
         enabled = excluded.enabled,
         channel_id = excluded.channel_id,
         threshold_intensity = excluded.threshold_intensity,
         notify_shaking = excluded.notify_shaking,
+        notify_tsunami = excluded.notify_tsunami,
         image_mode = excluded.image_mode,
         updated_at = excluded.updated_at`,
       settings.guildId,
@@ -125,6 +130,7 @@ export class GuildSettingsRepository {
       settings.channelId,
       settings.thresholdIntensity,
       settings.notifyShaking ? 1 : 0,
+      settings.notifyTsunami ? 1 : 0,
       settings.imageMode,
       settings.updatedAt
     );
@@ -156,6 +162,14 @@ export class QuakeEventRepository {
     const row = await this.db.get(
       `SELECT * FROM quake_events WHERE eew_event_id = ? ORDER BY updated_at DESC LIMIT 1`,
       eewEventId
+    );
+    return row ? mapEvent(row) : null;
+  }
+
+  async findByJmaEventId(jmaEventId: string): Promise<QuakeEvent | null> {
+    const row = await this.db.get(
+      `SELECT * FROM quake_events WHERE jma_event_id = ? ORDER BY updated_at DESC LIMIT 1`,
+      jmaEventId
     );
     return row ? mapEvent(row) : null;
   }
@@ -194,6 +208,7 @@ export class QuakeEventRepository {
         raw_fast_payload,
         raw_authoritative_payload,
         sources_seen,
+        jma_event_id,
         eew,
         eew_event_id,
         felt_areas,
@@ -202,7 +217,7 @@ export class QuakeEventRepository {
         source_url,
         created_at,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         canonical_event_id = excluded.canonical_event_id,
         temporary_event_key = excluded.temporary_event_key,
@@ -219,6 +234,7 @@ export class QuakeEventRepository {
         raw_fast_payload = excluded.raw_fast_payload,
         raw_authoritative_payload = excluded.raw_authoritative_payload,
         sources_seen = excluded.sources_seen,
+        jma_event_id = excluded.jma_event_id,
         eew = excluded.eew,
         eew_event_id = excluded.eew_event_id,
         felt_areas = excluded.felt_areas,
@@ -243,6 +259,7 @@ export class QuakeEventRepository {
       event.rawFastPayload,
       event.rawAuthoritativePayload,
       JSON.stringify(event.sourcesSeen),
+      event.jmaEventId,
       event.eew ? JSON.stringify(event.eew) : null,
       event.eew?.eventId ?? null,
       JSON.stringify(event.feltAreas),
@@ -276,14 +293,52 @@ export class QuakeEventRepository {
 
   async pruneOlderThan(thresholdMs: number): Promise<void> {
     await this.db.run(`DELETE FROM quake_events WHERE updated_at < ?`, thresholdMs);
-    await this.db.run(`DELETE FROM quake_notifications WHERE event_id NOT IN (SELECT id FROM quake_events)`);
+    await this.db.run(`DELETE FROM tsunami_events WHERE updated_at < ?`, thresholdMs);
+    await this.db.run(
+      `DELETE FROM quake_notifications
+       WHERE event_id NOT IN (SELECT id FROM quake_events UNION ALL SELECT id FROM tsunami_events)`
+    );
+  }
+}
+
+export class TsunamiRepository {
+  constructor(private readonly db: SqliteDatabase) {}
+
+  async findLatest(): Promise<TsunamiEvent | null> {
+    const row = await this.db.get(`SELECT * FROM tsunami_events ORDER BY issued_at DESC LIMIT 1`);
+    return row
+      ? {
+          id: String(row.id),
+          issuedAt: Number(row.issued_at),
+          cancelled: Number(row.cancelled) === 1,
+          areas: parseJson<TsunamiArea[]>(row.areas, []),
+          updatedAt: Number(row.updated_at)
+        }
+      : null;
+  }
+
+  async save(tsunami: TsunamiEvent): Promise<void> {
+    await this.db.run(
+      `INSERT INTO tsunami_events (id, issued_at, cancelled, areas, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        issued_at = excluded.issued_at,
+        cancelled = excluded.cancelled,
+        areas = excluded.areas,
+        updated_at = excluded.updated_at`,
+      tsunami.id,
+      tsunami.issuedAt,
+      tsunami.cancelled ? 1 : 0,
+      JSON.stringify(tsunami.areas),
+      tsunami.updatedAt
+    );
   }
 }
 
 export class QuakeNotificationRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
-  async load(eventId: string, guildId: string): Promise<QuakeNotificationRecord | null> {
+  async load(eventId: string, guildId: string): Promise<NotificationRecord | null> {
     const row = await this.db.get(
       `SELECT * FROM quake_notifications WHERE event_id = ? AND guild_id = ?`,
       eventId,
@@ -292,7 +347,7 @@ export class QuakeNotificationRepository {
     return row ? mapNotification(row) : null;
   }
 
-  async listByEvent(eventId: string): Promise<QuakeNotificationRecord[]> {
+  async listByEvent(eventId: string): Promise<NotificationRecord[]> {
     const rows = await this.db.all(
       `SELECT * FROM quake_notifications WHERE event_id = ?`,
       eventId
@@ -300,7 +355,7 @@ export class QuakeNotificationRepository {
     return rows.map(mapNotification);
   }
 
-  async save(record: QuakeNotificationRecord): Promise<void> {
+  async save(record: NotificationRecord): Promise<void> {
     await this.db.run(
       `INSERT INTO quake_notifications (
         event_id,

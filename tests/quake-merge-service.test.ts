@@ -50,8 +50,8 @@ describe("QuakeMergeService", () => {
   });
 
   it("deduplicates the same quake by temporary key", async () => {
-    const first = await merge.ingestFastEvent(buildRawEvent());
-    const second = await merge.ingestFastEvent(buildRawEvent({ id: "event-2" }));
+    const first = await merge.ingestReport(buildRawEvent());
+    const second = await merge.ingestReport(buildRawEvent({ id: "event-2" }));
 
     expect(first.isNew).toBe(true);
     expect(second.isNew).toBe(false);
@@ -59,7 +59,7 @@ describe("QuakeMergeService", () => {
   });
 
   it("upgrades the same quake with authoritative details", async () => {
-    const initial = await merge.ingestFastEvent(buildRawEvent());
+    const initial = await merge.ingestReport(buildRawEvent());
     const detailed = buildRawEvent({
       id: "event-authoritative",
       issue: {
@@ -82,15 +82,16 @@ describe("QuakeMergeService", () => {
       }
     });
 
-    const merged = await merge.mergeAuthoritativeEvent(initial.event.id, detailed);
+    const merged = await merge.ingestReport(detailed, "jma", "20260309210001");
     expect(merged.changed).toBe(true);
     expect(merged.event.maxIntensity).toBe(45);
     expect(merged.event.status).toBe("final");
     expect(merged.event.sourcesSeen).toContain("jma");
+    expect(merged.event).toMatchObject({ id: initial.event.id, jmaEventId: "20260309210001" });
   });
 
   it("merges a later destination update into an earlier scale prompt event", async () => {
-    const first = await merge.ingestFastEvent(
+    const first = await merge.ingestReport(
       buildRawEvent({
         earthquake: {
           time: "2026/03/10 15:28:00",
@@ -113,7 +114,7 @@ describe("QuakeMergeService", () => {
       })
     );
 
-    const second = await merge.ingestFastEvent(
+    const second = await merge.ingestReport(
       buildRawEvent({
         earthquake: {
           time: "2026/03/10 15:28:00",
@@ -140,5 +141,11 @@ describe("QuakeMergeService", () => {
     expect(second.event.id).toBe(first.event.id);
     expect(second.event.hypocenterName).toBe("福島県沖");
     expect(second.event.depthKm).toBe(60);
+  });
+
+  it("never merges reports that carry different official IDs", async () => {
+    await merge.ingestReport(buildRawEvent(), "jma", "20260309210001");
+    const other = await merge.ingestReport(buildRawEvent(), "jma", "20260309210030");
+    expect(other.isNew).toBe(true);
   });
 });

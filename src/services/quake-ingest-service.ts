@@ -2,8 +2,15 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type pino from "pino";
 import type { AppConfig } from "../config/env.js";
 import { QuakeEventRepository } from "../storage/repositories.js";
-import type { P2PQuakeMessage, RawEewEvent, RawP2PQuakeEvent, RawUserquakeEvaluation } from "../types/p2pquake.js";
+import type {
+  P2PQuakeMessage,
+  RawEewEvent,
+  RawP2PQuakeEvent,
+  RawTsunamiEvent,
+  RawUserquakeEvaluation
+} from "../types/p2pquake.js";
 import type { QuakeEvent } from "../types/quake.js";
+import { JmaClient, type JmaReport } from "../sources/jma-client.js";
 import { P2PQuakeHistoryClient } from "../sources/p2pquake-history-client.js";
 import { P2PQuakeClient } from "../sources/p2pquake-client.js";
 import { YahooImageClient } from "../sources/yahoo-image-client.js";
@@ -11,6 +18,7 @@ import { KeyedQueue } from "../utils/async.js";
 import { parseP2PQuakeTimestamp } from "../utils/time.js";
 import { QuakeMergeService, type MergeResult } from "./quake-merge-service.js";
 import { QuakeNotificationService } from "./quake-notification-service.js";
+import { TsunamiService } from "./tsunami-service.js";
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -20,35 +28,35 @@ const SHUTDOWN_GRACE_MS = 5000;
 const SUSPECTED_TIMEOUT_MS = 6 * 60 * 1000;
 const URGENT_MAX_AGE_MS = 3 * 60 * 1000;
 const CATCH_UP_WINDOW_MS = 15 * 60 * 1000;
+const TSUNAMI_CATCH_UP_WINDOW_MS = 24 * 60 * 60 * 1000;
 const CATCH_UP_LIMIT = 50;
 const CATCH_UP_RETRY_DELAYS_MS = [2000, 10_000];
 const SEEN_IDS_LIMIT = 1000;
 
-type FollowUpKind = "authoritative" | "image";
-
-type Attempt = (attempt: number, isFinalAttempt: boolean) => Promise<boolean>;
-
-interface FollowUpState {
-  running: Set<FollowUpKind>;
-  completed: Set<FollowUpKind>;
+interface ImageLookup {
+  isRunning: boolean;
+  isDone: boolean;
   touchedAt: number;
 }
 
 export class QuakeIngestService {
   private readonly mergeQueue = new KeyedQueue();
-  private readonly followUps = new Map<string, FollowUpState>();
+  private readonly imageLookups = new Map<string, ImageLookup>();
   private readonly seenIds = new Set<string>();
   private readonly inFlight = new Set<Promise<void>>();
   private abortController = new AbortController();
-  private pruneTimer: NodeJS.Timeout | null = null;
+  private timers: NodeJS.Timeout[] = [];
+  private isPollingJma = false;
 
   constructor(
     private readonly config: AppConfig,
     private readonly p2pquakeClient: P2PQuakeClient,
     private readonly historyClient: P2PQuakeHistoryClient,
+    private readonly jmaClient: JmaClient,
     private readonly yahooClient: YahooImageClient,
     private readonly events: QuakeEventRepository,
     private readonly mergeService: QuakeMergeService,
+    private readonly tsunamiService: TsunamiService,
     private readonly notificationService: QuakeNotificationService,
     private readonly logger: pino.Logger
   ) {}
@@ -60,18 +68,21 @@ export class QuakeIngestService {
       onConnected: () => void this.track(this.catchUp())
     });
     void this.track(this.resumeSuspected());
+    this.repeat(() => this.pollJma(), this.config.JMA_POLL_INTERVAL_MS);
+    this.repeat(() => this.prune(), PRUNE_INTERVAL_MS);
+  }
 
-    void this.track(this.prune());
-    this.pruneTimer = setInterval(() => void this.track(this.prune()), PRUNE_INTERVAL_MS);
-    this.pruneTimer.unref();
+  private repeat(task: () => Promise<void>, intervalMs: number): void {
+    void this.track(task());
+    const timer = setInterval(() => void this.track(task()), intervalMs);
+    timer.unref();
+    this.timers.push(timer);
   }
 
   async stop(): Promise<void> {
     this.abortController.abort();
-    if (this.pruneTimer) {
-      clearInterval(this.pruneTimer);
-      this.pruneTimer = null;
-    }
+    this.timers.forEach(clearInterval);
+    this.timers = [];
     await this.p2pquakeClient.stop();
 
     // Let deliveries finish before the database closes, but never hang the shutdown.
@@ -79,7 +90,7 @@ export class QuakeIngestService {
       Promise.allSettled(this.inFlight).then(() => this.notificationService.idle()),
       sleep(SHUTDOWN_GRACE_MS, undefined, { ref: false })
     ]);
-    this.followUps.clear();
+    this.imageLookups.clear();
   }
 
   private track(task: Promise<void>): Promise<void> {
@@ -105,6 +116,8 @@ export class QuakeIngestService {
     switch (message.code) {
       case 551:
         return this.handleReport(message as RawP2PQuakeEvent);
+      case 552:
+        return this.handleTsunami(message as RawTsunamiEvent);
       case 556:
         return this.handleWarning(message as RawEewEvent);
       case 9611:
@@ -128,44 +141,88 @@ export class QuakeIngestService {
   }
 
   private async catchUp(): Promise<void> {
-    const messages = await this.fetchHistory();
-    const threshold = Date.now() - CATCH_UP_WINDOW_MS;
-    const recent = messages
-      .filter((message) => parseP2PQuakeTimestamp(message.time) >= threshold)
-      .sort((a, b) => parseP2PQuakeTimestamp(a.time) - parseP2PQuakeTimestamp(b.time));
+    const isWithin = (message: P2PQuakeMessage, windowMs: number): boolean =>
+      parseP2PQuakeTimestamp(message.time) >= Date.now() - windowMs;
 
-    for (const message of recent) {
-      await this.handleMessage(message);
-    }
-    this.logger.info({ count: recent.length }, "Caught up with recent quake information");
+    // Independent, so that one failing does not hold back the other.
+    await Promise.all([
+      this.track(
+        this.withRetries(() => this.historyClient.fetchRecent([551, 556], CATCH_UP_LIMIT)).then(async (messages) => {
+          const recent = messages
+            .filter((message) => isWithin(message, CATCH_UP_WINDOW_MS))
+            .sort((a, b) => parseP2PQuakeTimestamp(a.time) - parseP2PQuakeTimestamp(b.time));
+          for (const message of recent) {
+            await this.handleMessage(message);
+          }
+          this.logger.info({ count: recent.length }, "Caught up with recent quake information");
+        })
+      ),
+      this.track(
+        this.withRetries(() => this.historyClient.fetchLatestTsunami()).then(async (tsunami) => {
+          if (tsunami && isWithin(tsunami, TSUNAMI_CATCH_UP_WINDOW_MS)) {
+            await this.handleMessage(tsunami);
+          }
+        })
+      )
+    ]);
   }
 
-  private async fetchHistory(): Promise<P2PQuakeMessage[]> {
+  private async withRetries<T>(fetchData: () => Promise<T>): Promise<T> {
     for (const delayMs of CATCH_UP_RETRY_DELAYS_MS) {
       try {
-        return await this.historyClient.fetchRecent([551, 556], CATCH_UP_LIMIT);
+        return await fetchData();
       } catch (error) {
-        this.logger.warn({ err: error }, "Failed to fetch recent quake information, retrying");
+        this.logger.warn({ err: error }, "Failed to fetch missed information, retrying");
         await sleep(delayMs, undefined, { signal: this.abortController.signal });
       }
     }
-    return this.historyClient.fetchRecent([551, 556], CATCH_UP_LIMIT);
+    return fetchData();
   }
 
   private async handleReport(raw: RawP2PQuakeEvent): Promise<void> {
     if (!raw.earthquake || !raw.issue) {
       return;
     }
-    const result = await this.serialized(() => this.mergeService.ingestFastEvent(raw));
-    const { id } = result.event;
+    await this.publishReport(await this.serialized(() => this.mergeService.ingestReport(raw)));
+  }
 
-    this.startFollowUp(id, "authoritative", this.config.AUTHORITATIVE_RESOLVE_DELAYS_MS, () =>
-      this.resolveAuthoritative(id)
-    );
-    this.startFollowUp(id, "image", this.config.YAHOO_IMAGE_RETRY_DELAYS_MS, (attempt, isFinalAttempt) =>
-      this.resolveYahooImage(id, attempt, isFinalAttempt)
-    );
+  /** Covers P2PQuake outages and links each quake to its official event ID. */
+  private async pollJma(): Promise<void> {
+    if (this.isPollingJma) {
+      return;
+    }
+
+    this.isPollingJma = true;
+    try {
+      const threshold = Date.now() - CATCH_UP_WINDOW_MS;
+      const isLocated = ({ report }: JmaReport): number => (report.earthquake?.hypocenter?.name ? 1 : 0);
+      const reports = ((await this.jmaClient.fetchReports()) ?? [])
+        .filter(({ report }) => parseP2PQuakeTimestamp(report.time) >= threshold)
+        // Located reports identify the quake reliably; the rest then follow by event ID.
+        .sort((a, b) => isLocated(b) - isLocated(a));
+
+      for (const { key, eventId, report } of reports) {
+        if (!this.isDuplicate(key)) {
+          await this.publishReport(await this.serialized(() => this.mergeService.ingestReport(report, "jma", eventId)));
+        }
+      }
+    } catch (error) {
+      this.logger.warn({ err: error }, "Failed to poll JMA");
+    } finally {
+      this.isPollingJma = false;
+    }
+  }
+
+  private async publishReport(result: MergeResult): Promise<void> {
+    this.startImageLookup(result.event.id);
     await this.notifyIfChanged(result);
+  }
+
+  private async handleTsunami(raw: RawTsunamiEvent): Promise<void> {
+    const tsunami = await this.serialized(() => this.tsunamiService.ingest(raw));
+    if (tsunami) {
+      await this.notificationService.notifyTsunami(tsunami);
+    }
   }
 
   private async handleWarning(raw: RawEewEvent): Promise<void> {
@@ -222,36 +279,26 @@ export class QuakeIngestService {
     }
   }
 
-  private startFollowUp(eventId: string, kind: FollowUpKind, delays: number[], attempt: Attempt): void {
-    const state = this.followUps.get(eventId) ?? { running: new Set(), completed: new Set(), touchedAt: 0 };
-    state.touchedAt = Date.now();
-    this.followUps.set(eventId, state);
-
-    if (state.running.has(kind) || state.completed.has(kind) || this.abortController.signal.aborted) {
+  private startImageLookup(eventId: string): void {
+    const lookup = this.imageLookups.get(eventId) ?? { isRunning: false, isDone: false, touchedAt: 0 };
+    lookup.touchedAt = Date.now();
+    this.imageLookups.set(eventId, lookup);
+    if (lookup.isRunning || lookup.isDone || this.abortController.signal.aborted) {
       return;
     }
 
-    state.running.add(kind);
+    lookup.isRunning = true;
     void this.track(
-      this.runAttempts(eventId, kind, delays, attempt)
-        .then((completed) => {
-          if (completed) {
-            state.completed.add(kind);
-          }
-        })
-        .finally(() => state.running.delete(kind))
+      this.runImageLookup(eventId)
+        .then((isDone) => void (lookup.isDone = isDone))
+        .finally(() => (lookup.isRunning = false))
     );
   }
 
-  private async runAttempts(
-    eventId: string,
-    kind: FollowUpKind,
-    delays: number[],
-    attempt: Attempt
-  ): Promise<boolean> {
+  private async runImageLookup(eventId: string): Promise<boolean> {
     const { signal } = this.abortController;
+    const delays = this.config.YAHOO_IMAGE_RETRY_DELAYS_MS;
     const startedAt = Date.now();
-    let warned = false;
 
     for (const [index, delayMs] of delays.entries()) {
       const waitMs = startedAt + delayMs - Date.now();
@@ -261,34 +308,11 @@ export class QuakeIngestService {
       if (signal.aborted) {
         return false;
       }
-
-      try {
-        if (await attempt(index + 1, index === delays.length - 1)) {
-          return true;
-        }
-      } catch (error) {
-        this.logger[warned ? "debug" : "warn"]({ err: error, eventId, kind }, "Quake follow-up attempt failed");
-        warned = true;
+      if (await this.resolveYahooImage(eventId, index + 1, index === delays.length - 1)) {
+        return true;
       }
     }
-
     return false;
-  }
-
-  private async resolveAuthoritative(eventId: string): Promise<boolean> {
-    const current = await this.events.findById(eventId);
-    if (!current) {
-      return true;
-    }
-
-    const detailed = await this.historyClient.findMatchingDetailedQuake(current);
-    if (!detailed) {
-      return false;
-    }
-
-    const result = await this.serialized(() => this.mergeService.mergeAuthoritativeEvent(eventId, detailed));
-    await this.notifyIfChanged(result);
-    return result.event.status === "final";
   }
 
   private async resolveYahooImage(eventId: string, attempt: number, isFinalAttempt: boolean): Promise<boolean> {
@@ -313,9 +337,9 @@ export class QuakeIngestService {
 
   private async prune(): Promise<void> {
     const threshold = Date.now() - RETENTION_MS;
-    for (const [eventId, state] of this.followUps) {
-      if (state.touchedAt < threshold && state.running.size === 0) {
-        this.followUps.delete(eventId);
+    for (const [eventId, lookup] of this.imageLookups) {
+      if (lookup.touchedAt < threshold && !lookup.isRunning) {
+        this.imageLookups.delete(eventId);
       }
     }
     await this.serialized(() => this.events.pruneOlderThan(threshold));

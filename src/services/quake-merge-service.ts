@@ -32,34 +32,25 @@ export class QuakeMergeService {
     private readonly logger: pino.Logger
   ) {}
 
-  async ingestFastEvent(raw: RawP2PQuakeEvent): Promise<MergeResult> {
-    const draft = createDraftFromRawP2PQuakeEvent(raw, "p2pquake");
-    const existing = await this.findBestMatch(draft);
-    const merged = this.merge(existing, draft, raw.id ?? buildFallbackEventId(draft));
+  async ingestReport(
+    raw: RawP2PQuakeEvent,
+    source: "p2pquake" | "jma" = "p2pquake",
+    jmaEventId: string | null = null
+  ): Promise<MergeResult> {
+    const draft = createDraftFromRawP2PQuakeEvent(raw, source);
+    const existing = await this.findBestMatch(draft, jmaEventId);
+    const fallbackId = jmaEventId ? `jma:${jmaEventId}` : (raw.id ?? buildFallbackEventId(draft));
+    const merged = this.merge(existing, draft, fallbackId, source === "jma");
+    merged.jmaEventId ??= jmaEventId;
     await this.events.save(merged);
 
     const changed = !existing || hasEventMeaningfulChanges(existing, merged);
-    this.logger.info({ eventId: merged.id, isNew: !existing, changed }, "Merged P2PQuake quake event");
+    this.logger.info({ eventId: merged.id, source, isNew: !existing, changed }, "Merged quake report");
     return { event: merged, isNew: !existing, changed };
   }
 
-  async mergeAuthoritativeEvent(
-    existingEventId: string,
-    raw: RawP2PQuakeEvent
-  ): Promise<MergeResult> {
-    const existing = await this.events.findById(existingEventId);
-    if (!existing) {
-      throw new Error(`Event ${existingEventId} not found`);
-    }
-
-    const draft = createDraftFromRawP2PQuakeEvent(raw, "jma");
-    const merged = this.merge(existing, draft, existing.id, true);
-    await this.events.save(merged);
-    return { event: merged, isNew: false, changed: hasEventMeaningfulChanges(existing, merged) };
-  }
-
   async ingestWarning(raw: RawEewEvent): Promise<MergeResult | null> {
-    const known = await this.events.findByEewEventId(raw.issue.eventId);
+    const known = await this.findByOfficialId(raw.issue.eventId);
     const serial = Number(raw.issue.serial);
 
     if (raw.cancelled) {
@@ -152,11 +143,26 @@ export class QuakeMergeService {
     });
   }
 
-  async findBestMatch(draft: QuakeEventDraft): Promise<QuakeEvent | null> {
-    return (
-      (await this.events.findByTemporaryEventKey(draft.temporaryEventKey)) ??
-      matchReport(await this.events.findRecentCandidates(draft.occurredAt, MATCH_WINDOW_MS), draft)
-    );
+  private async findBestMatch(draft: QuakeEventDraft, jmaEventId: string | null): Promise<QuakeEvent | null> {
+    const known = jmaEventId ? await this.findByOfficialId(jmaEventId) : null;
+    if (known) {
+      return known;
+    }
+
+    const isCompatible = (event: QuakeEvent): boolean => {
+      const officialId = event.jmaEventId ?? event.eew?.eventId;
+      return !jmaEventId || !officialId || officialId === jmaEventId;
+    };
+    const sameKey = await this.events.findByTemporaryEventKey(draft.temporaryEventKey);
+    if (sameKey && isCompatible(sameKey)) {
+      return sameKey;
+    }
+    const candidates = await this.events.findRecentCandidates(draft.occurredAt, MATCH_WINDOW_MS);
+    return matchReport(candidates.filter(isCompatible), draft);
+  }
+
+  private async findByOfficialId(id: string): Promise<QuakeEvent | null> {
+    return (await this.events.findByEewEventId(id)) ?? (await this.events.findByJmaEventId(id));
   }
 
   private async saveNew(event: QuakeEvent): Promise<MergeResult> {
@@ -183,6 +189,7 @@ export class QuakeMergeService {
         id: fallbackId,
         canonicalEventId: draft.canonicalEventId,
         temporaryEventKey: draft.temporaryEventKey,
+        jmaEventId: null,
         sourceFirst: draft.source,
         occurredAt: draft.occurredAt,
         hypocenterName: draft.hypocenterName,

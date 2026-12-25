@@ -6,7 +6,7 @@ export type QuakeEventStatus =
   | "detected"
   | "detailed"
   | "final";
-export type QuakeAlertState = "none" | "warning" | "cancelled";
+export type AlertState = "none" | "watch" | "warning" | "major" | "cancelled";
 export type QuakeImageStatus = "pending" | "attached" | "unavailable";
 export type ImageMode = "yahoo_best_effort";
 export type QuakeSourceName = "p2pquake" | "jma" | "yahoo";
@@ -17,6 +17,7 @@ export interface GuildQuakeSettings {
   channelId: string | null;
   thresholdIntensity: number;
   notifyShaking: boolean;
+  notifyTsunami: boolean;
   imageMode: ImageMode;
   updatedAt: number;
 }
@@ -43,6 +44,7 @@ export interface QuakeEvent {
   id: string;
   canonicalEventId: string | null;
   temporaryEventKey: string;
+  jmaEventId: string | null;
   sourceFirst: QuakeSourceName;
   occurredAt: number;
   hypocenterName: string | null;
@@ -66,7 +68,7 @@ export interface QuakeEvent {
   updatedAt: number;
 }
 
-export interface QuakeNotificationRecord {
+export interface NotificationRecord {
   eventId: string;
   guildId: string;
   channelId: string;
@@ -75,7 +77,7 @@ export interface QuakeNotificationRecord {
   imageUrl: string | null;
   sourceUrl: string | null;
   imageStatus: QuakeImageStatus;
-  alertState: QuakeAlertState;
+  alertState: AlertState;
   updatedAt: number;
 }
 

@@ -109,23 +109,14 @@ function getEmbedColor(event: QuakeEvent): number {
 }
 
 function buildSourceFieldValue(event: QuakeEvent): string {
-  const links: string[] = [];
-
+  const links = ["[気象庁](https://www.jma.go.jp/bosai/map.html#contents=earthquake_map)"];
   if (event.sourcesSeen.includes("p2pquake")) {
-    links.push("[P2PQuake](https://www.p2pquake.net/)");
+    links.push("[P2P地震情報](https://www.p2pquake.net/)");
   }
-
   if (event.sourceUrl) {
-    links.push(`[Yahoo 地震詳細](${event.sourceUrl})`);
-  } else if (event.sourcesSeen.includes("yahoo")) {
-    links.push("[Yahoo 地震情報](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/)");
+    links.push(`[Yahoo!天気・災害](${event.sourceUrl})`);
   }
-
-  if (event.sourcesSeen.includes("jma")) {
-    links.push("[気象庁](https://www.jma.go.jp/)");
-  }
-
-  return links.length > 0 ? links.join(" / ") : "不明";
+  return links.join(" / ");
 }
 
 function formatHypocenter(event: QuakeEvent): string {

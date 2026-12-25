@@ -54,4 +54,19 @@ export interface RawUserquakeEvaluation {
   area_confidences?: Record<string, { confidence: number; count: number }>;
 }
 
-export type P2PQuakeMessage = RawP2PQuakeEvent | RawEewEvent | RawUserquakeEvaluation;
+export interface RawTsunamiEvent {
+  id?: string;
+  code: 552;
+  time: string;
+  cancelled: boolean;
+  issue: { source: string; time: string; type: string };
+  areas?: {
+    name: string;
+    grade: string;
+    immediate: boolean;
+    firstHeight?: { arrivalTime?: string; condition?: string };
+    maxHeight?: { description?: string; value?: number };
+  }[];
+}
+
+export type P2PQuakeMessage = RawP2PQuakeEvent | RawEewEvent | RawTsunamiEvent | RawUserquakeEvaluation;

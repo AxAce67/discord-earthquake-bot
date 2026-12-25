@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import pino from "pino";
 import { createDatabase } from "../src/storage/database.js";
-import { QuakeEventRepository } from "../src/storage/repositories.js";
+import { QuakeEventRepository, TsunamiRepository } from "../src/storage/repositories.js";
 import { QuakeIngestService } from "../src/services/quake-ingest-service.js";
 import { QuakeMergeService } from "../src/services/quake-merge-service.js";
+import { TsunamiService } from "../src/services/tsunami-service.js";
+import type { JmaClient, JmaReport } from "../src/sources/jma-client.js";
 import type { P2PQuakeHistoryClient } from "../src/sources/p2pquake-history-client.js";
 import type { P2PQuakeClient, P2PQuakeHandlers } from "../src/sources/p2pquake-client.js";
 import type { YahooImageClient } from "../src/sources/yahoo-image-client.js";
 import type { QuakeNotificationService } from "../src/services/quake-notification-service.js";
-import type { P2PQuakeMessage, RawP2PQuakeEvent } from "../src/types/p2pquake.js";
+import type { P2PQuakeMessage, RawTsunamiEvent } from "../src/types/p2pquake.js";
 import type { QuakeEvent, QuakeImageResult } from "../src/types/quake.js";
-import { KANAGAWA, report, testConfig, userquake, warning } from "./fixtures.js";
+import type { TsunamiEvent } from "../src/types/tsunami.js";
+import { KANAGAWA, report, testConfig, tsunami, userquake, warning } from "./fixtures.js";
 
 const NO_IMAGE: QuakeImageResult = { imageUrl: null, detailUrl: null };
 const IMAGE: QuakeImageResult = { imageUrl: "https://img.test/a_point.png", detailUrl: "https://img.test/a" };
@@ -25,29 +28,39 @@ describe("QuakeIngestService", () => {
     vi.useRealTimers();
   });
 
-  async function setup(authoritativeDelays: string, imageDelays: string) {
+  async function setup(jmaInterval: string, imageDelays: string) {
     const logger = pino({ enabled: false });
-    const events = new QuakeEventRepository(await createDatabase(":memory:"));
+    const database = await createDatabase(":memory:");
+    const events = new QuakeEventRepository(database);
     let handlers!: P2PQuakeHandlers;
     const p2p = { start: (value: P2PQuakeHandlers) => void (handlers = value), stop: async () => undefined };
     const jma = {
-      findMatchingDetailedQuake: vi.fn(async (): Promise<RawP2PQuakeEvent | null> => null),
-      fetchRecent: vi.fn(async (): Promise<P2PQuakeMessage[]> => [])
+      fetchReports: vi.fn(async (): Promise<JmaReport[] | null> => [])
+    };
+    const history = {
+      fetchRecent: vi.fn(async (): Promise<P2PQuakeMessage[]> => []),
+      fetchLatestTsunami: vi.fn(async (): Promise<RawTsunamiEvent | null> => null)
     };
     const yahoo = { findImage: vi.fn(async () => NO_IMAGE) };
-    const notifier = { notify: vi.fn(async (_event: QuakeEvent) => undefined), idle: async () => undefined };
+    const notifier = {
+      notify: vi.fn(async (_event: QuakeEvent) => undefined),
+      notifyTsunami: vi.fn(async (_event: TsunamiEvent) => undefined),
+      idle: async () => undefined
+    };
     service = new QuakeIngestService(
-      testConfig({ AUTHORITATIVE_RESOLVE_DELAYS_MS: authoritativeDelays, YAHOO_IMAGE_RETRY_DELAYS_MS: imageDelays }),
+      testConfig({ JMA_POLL_INTERVAL_MS: jmaInterval, YAHOO_IMAGE_RETRY_DELAYS_MS: imageDelays }),
       p2p as unknown as P2PQuakeClient,
-      jma as unknown as P2PQuakeHistoryClient,
+      history as unknown as P2PQuakeHistoryClient,
+      jma as unknown as JmaClient,
       yahoo as unknown as YahooImageClient,
       events,
       new QuakeMergeService(events, logger),
+      new TsunamiService(new TsunamiRepository(database)),
       notifier as unknown as QuakeNotificationService,
       logger
     );
     service.start();
-    return { emit: handlers.onMessage, connect: handlers.onConnected, events, jma, yahoo, notifier };
+    return { emit: handlers.onMessage, connect: handlers.onConnected, events, history, jma, yahoo, notifier };
   }
 
   it("stores one event when reports arrive at the same time", async () => {
@@ -66,15 +79,59 @@ describe("QuakeIngestService", () => {
     await expect(emit(report("ScalePrompt", null))).resolves.toBeUndefined();
   });
 
-  it("stops polling once the final report is merged", async () => {
-    const { emit, jma, events } = await setup("5,10,15", "60000");
-    jma.findMatchingDetailedQuake.mockRejectedValueOnce(new Error("timeout"));
-    jma.findMatchingDetailedQuake.mockResolvedValue(report("DetailScale", KANAGAWA));
+  it("completes a quake from JMA alone, once, despite failed polls", async () => {
+    const { emit, jma, events, notifier } = await setup("5", "60000");
+    jma.fetchReports.mockRejectedValueOnce(new Error("timeout"));
     await emit(report("ScalePrompt", null));
+    jma.fetchReports.mockResolvedValue([
+      { key: "detail", eventId: "20261225080035", report: report("DetailScale", KANAGAWA) }
+    ]);
 
     await vi.waitFor(async () => expect((await events.listLatest(1))[0]?.status).toBe("final"));
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(jma.findMatchingDetailedQuake).toHaveBeenCalledTimes(2);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(notifier.notify).toHaveBeenCalledTimes(2);
+    expect(await events.listLatest(5)).toHaveLength(1);
+    expect((await events.findByJmaEventId("20261225080035"))?.status).toBe("final");
+  });
+
+  it("joins a JMA report to its warning by event ID, whatever the time and place", async () => {
+    const { emit, jma, events } = await setup("5", "60000");
+    await emit(warning(1));
+    const moved = report("DetailScale", { ...KANAGAWA, name: "茨城県沖", latitude: 39 });
+    jma.fetchReports.mockResolvedValue([{ key: "detail", eventId: "20261225080035", report: moved }]);
+    await vi.waitFor(async () => expect((await events.listLatest(1))[0]?.status).toBe("final"));
+    expect(await events.listLatest(5)).toHaveLength(1);
+  });
+
+  it("tracks one tsunami from issue to cancellation, then starts a new one", async () => {
+    const { emit, notifier } = await setup("60000", "60000");
+    await emit(tsunami(3, null));
+    await emit(tsunami(5, "Watch"));
+    await emit(tsunami(10, "MajorWarning"));
+    await emit(tsunami(7, "Warning"));
+    await emit(tsunami(20, null));
+    await emit(tsunami(30, "Watch"));
+
+    const sent = notifier.notifyTsunami.mock.calls.map(([event]) => event);
+    expect(sent.map(({ areas, cancelled }) => (cancelled ? "cancelled" : areas[0]?.grade))).toEqual([
+      "watch",
+      "major",
+      "cancelled",
+      "watch"
+    ]);
+    expect(new Set(sent.slice(0, 3).map(({ id }) => id)).size).toBe(1);
+    expect(sent[3]?.id).not.toBe(sent[0]?.id);
+    expect(sent[0]?.areas[0]).toMatchObject({ arrival: "25日 08:40頃", height: "３ｍ" });
+  });
+
+  it("recovers a missed tsunami even when the quake history is unavailable", async () => {
+    const { connect, history, notifier } = await setup("60000", "60000");
+    vi.setSystemTime(Date.parse("2026-12-25T10:00:00+09:00"));
+    history.fetchRecent.mockRejectedValue(new Error("timeout"));
+    history.fetchLatestTsunami.mockResolvedValue(tsunami(10, "Watch"));
+    connect();
+    await vi.waitFor(() => expect(notifier.notifyTsunami).toHaveBeenCalledTimes(1));
+    expect(notifier.notifyTsunami.mock.calls[0]?.[0].areas[0]?.grade).toBe("watch");
   });
 
   it("retries the image when a later report arrives, then stops after attaching it", async () => {
@@ -151,11 +208,11 @@ describe("QuakeIngestService", () => {
   });
 
   it("recovers reports missed while disconnected, skipping duplicates and old ones", async () => {
-    const { emit, connect, jma, notifier } = await setup("60000", "60000");
+    const { emit, connect, history, notifier } = await setup("60000", "60000");
     vi.setSystemTime(Date.parse("2026-12-25T08:06:00+09:00"));
     await emit(report("ScalePrompt", null));
     const old = { ...report("DetailScale", { ...KANAGAWA, name: "茨城県南部" }, 20, "old"), time: "2026/12/25 06:28:00" };
-    jma.fetchRecent.mockResolvedValue([report("DetailScale", KANAGAWA), report("ScalePrompt", null), old]);
+    history.fetchRecent.mockResolvedValue([report("DetailScale", KANAGAWA), report("ScalePrompt", null), old]);
 
     connect();
     await vi.waitFor(() => expect(notifier.notify).toHaveBeenCalledTimes(2));

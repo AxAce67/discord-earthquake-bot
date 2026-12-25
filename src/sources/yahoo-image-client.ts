@@ -3,6 +3,8 @@ import type pino from "pino";
 import type { AppConfig } from "../config/env.js";
 import type { QuakeEvent, QuakeImageResult, YahooListEntry } from "../types/quake.js";
 
+const NOT_FOUND: QuakeImageResult = { imageUrl: null, detailUrl: null };
+
 export class YahooImageClient {
   constructor(
     private readonly config: AppConfig,
@@ -10,41 +12,42 @@ export class YahooImageClient {
   ) {}
 
   async findImage(event: QuakeEvent): Promise<QuakeImageResult> {
-    // The list can only be matched by hypocenter name.
-    if (event.hypocenterName === null) {
-      return { imageUrl: null, detailUrl: null };
-    }
-
     try {
-      const listHtml = await this.fetchText(this.config.YAHOO_LIST_URL);
-      const entries = parseYahooEarthquakeListEntries(listHtml, this.config.YAHOO_BASE_URL);
-      const candidate = this.pickBestListEntry(entries, event);
-
-      if (!candidate) {
-        return { imageUrl: null, detailUrl: null };
-      }
-
-      const detailHtml = await this.fetchText(candidate.detailPath);
-      const imageUrl = parseYahooImageUrl(detailHtml);
-
-      return {
-        imageUrl,
-        detailUrl: candidate.detailPath
-      };
+      const detailUrl = await this.findDetailUrl(event);
+      const html = detailUrl ? await this.fetchText(detailUrl) : null;
+      return html === null ? NOT_FOUND : { imageUrl: parseYahooImageUrl(html), detailUrl };
     } catch (error) {
       this.logger.warn({ err: error, eventId: event.id }, "Failed to fetch Yahoo quake image");
-      return { imageUrl: null, detailUrl: null };
+      return NOT_FOUND;
     }
   }
 
-  private async fetchText(url: string): Promise<string> {
+  private async findDetailUrl(event: QuakeEvent): Promise<string | null> {
+    // Yahoo names its pages after the JMA event ID.
+    const officialId = event.jmaEventId ?? event.eew?.eventId;
+    if (officialId) {
+      return new URL(`/weather/jp/earthquake/${officialId}.html`, this.config.YAHOO_BASE_URL).toString();
+    }
+    if (event.hypocenterName === null) {
+      return null;
+    }
+
+    const html = await this.fetchText(this.config.YAHOO_LIST_URL);
+    const entries = html ? parseYahooEarthquakeListEntries(html, this.config.YAHOO_BASE_URL) : [];
+    return this.pickBestListEntry(entries, event)?.detailPath ?? null;
+  }
+
+  private async fetchText(url: string): Promise<string | null> {
     const response = await fetch(url, {
       headers: {
-        "user-agent": "KanadeQuakeBot/0.1 (+https://example.invalid)"
+        "user-agent": "discord-earthquake-bot/0.1"
       },
       signal: AbortSignal.timeout(this.config.YAHOO_HTTP_TIMEOUT_MS)
     });
 
+    if (response.status === 404) {
+      return null;
+    }
     if (!response.ok) {
       throw new Error(`Yahoo request failed: ${response.status}`);
     }

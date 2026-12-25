@@ -86,6 +86,14 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
     CREATE INDEX IF NOT EXISTS idx_quake_events_temporary_event_key ON quake_events (temporary_event_key);
     CREATE INDEX IF NOT EXISTS idx_quake_events_canonical_event_id ON quake_events (canonical_event_id);
 
+    CREATE TABLE IF NOT EXISTS tsunami_events (
+      id TEXT PRIMARY KEY,
+      issued_at INTEGER NOT NULL,
+      cancelled INTEGER NOT NULL,
+      areas TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS quake_notifications (
       event_id TEXT NOT NULL,
       guild_id TEXT NOT NULL,
@@ -101,9 +109,11 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
   `);
 
   await addMissingColumns(db, "guild_quake_settings", {
-    notify_shaking: "INTEGER NOT NULL DEFAULT 1"
+    notify_shaking: "INTEGER NOT NULL DEFAULT 1",
+    notify_tsunami: "INTEGER NOT NULL DEFAULT 1"
   });
   await addMissingColumns(db, "quake_events", {
+    jma_event_id: "TEXT",
     eew: "TEXT",
     eew_event_id: "TEXT",
     felt_areas: "TEXT NOT NULL DEFAULT '[]'",
@@ -115,7 +125,10 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
     source_url: "TEXT",
     alert_state: "TEXT NOT NULL DEFAULT 'none'"
   });
-  db.exec(`CREATE INDEX IF NOT EXISTS idx_quake_events_eew_event_id ON quake_events (eew_event_id)`);
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_quake_events_eew_event_id ON quake_events (eew_event_id);
+    CREATE INDEX IF NOT EXISTS idx_quake_events_jma_event_id ON quake_events (jma_event_id);
+  `);
 
   return db;
 }

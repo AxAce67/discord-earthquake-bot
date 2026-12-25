@@ -2,6 +2,7 @@ import type {
   RawEewEvent,
   RawP2PQuakeEvent,
   RawP2PQuakeHypocenter,
+  RawTsunamiEvent,
   RawUserquakeEvaluation
 } from "../src/types/p2pquake.js";
 import type { QuakeEvent } from "../src/types/quake.js";
@@ -34,6 +35,7 @@ export function quakeEvent(overrides: Partial<QuakeEvent> = {}): QuakeEvent {
     id: "event-1",
     canonicalEventId: null,
     temporaryEventKey: "key",
+    jmaEventId: null,
     sourceFirst: "p2pquake",
     occurredAt: Date.parse("2026-12-25T08:00:00+09:00"),
     hypocenterName: null,
@@ -81,5 +83,28 @@ export function userquake(overrides: Partial<RawUserquakeEvaluation> = {}): RawU
     confidence: 0.98052,
     area_confidences: { "270": { confidence: 1, count: 47 }, "151": { confidence: 0.01, count: 1 } },
     ...overrides
+  };
+}
+
+export function tsunami(minute: number, grade: string | null, id = `tsunami-${minute}`): RawTsunamiEvent {
+  const time = `2026/12/25 08:${String(minute).padStart(2, "0")}:00`;
+  return {
+    id,
+    code: 552,
+    time: `${time}.123`,
+    cancelled: grade === null,
+    issue: { source: "気象庁", time, type: "Focus" },
+    areas:
+      grade === null
+        ? []
+        : [
+            {
+              name: "福島県",
+              grade,
+              immediate: false,
+              firstHeight: { arrivalTime: "2026/12/25 08:40:00" },
+              maxHeight: { description: "３ｍ", value: 3 }
+            }
+          ]
   };
 }
