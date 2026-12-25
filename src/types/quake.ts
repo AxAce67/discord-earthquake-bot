@@ -16,6 +16,8 @@ export interface GuildQuakeSettings {
   enabled: boolean;
   channelId: string | null;
   thresholdIntensity: number;
+  /** Prefectures to follow. Empty means all of Japan. */
+  regions: string[];
   notifyShaking: boolean;
   notifyTsunami: boolean;
   imageMode: ImageMode;
@@ -61,6 +63,8 @@ export interface QuakeEvent {
   sourcesSeen: QuakeSourceName[];
   eew: EewWarning | null;
   feltAreas: string[];
+  /** Maximum intensity per prefecture. */
+  intensities: Record<string, number>;
   lastIssuedAt: number | null;
   imageUrl: string | null;
   sourceUrl: string | null;
@@ -94,6 +98,7 @@ export interface QuakeEventDraft {
   maxIntensity: number | null;
   tsunamiStatus: string | null;
   issueType: string | null;
+  intensities: Record<string, number>;
   status: QuakeEventStatus;
   source: QuakeSourceName;
   rawPayload: string;

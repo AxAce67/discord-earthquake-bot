@@ -8,6 +8,7 @@ import {
 } from "discord.js";
 import { QuakeCommandHandler, quakeCommands } from "../src/commands/quake-command-handler.js";
 import { SettingsPanelHandler } from "../src/commands/settings-panel-handler.js";
+import { PREFECTURES } from "../src/domain/prefectures.js";
 import { QuakeConfigService } from "../src/services/quake-config-service.js";
 import type { QuakeNotificationService } from "../src/services/quake-notification-service.js";
 import { createDatabase } from "../src/storage/database.js";
@@ -86,7 +87,8 @@ describe("commands and settings panel", () => {
       customId,
       values,
       isChannelSelectMenu: () => customId === PANEL_IDS.channel,
-      isStringSelectMenu: () => customId === PANEL_IDS.threshold
+      isStringSelectMenu: () =>
+        ([PANEL_IDS.threshold, PANEL_IDS.regionsEast, PANEL_IDS.regionsWest] as string[]).includes(customId)
     } as unknown as MessageComponentInteraction);
     return messages.join("\n");
   }
@@ -129,6 +131,14 @@ describe("commands and settings panel", () => {
     expect(sendTestNotification).toHaveBeenCalledTimes(1);
   });
 
+  it("combines both region menus and clears each on its own", async () => {
+    await press(PANEL_IDS.regionsWest, ["沖縄", "大阪"]);
+    await press(PANEL_IDS.regionsEast, ["東京"]);
+    expect((await config.get("guild")).regions).toEqual(["東京", "大阪", "沖縄"]);
+    await press(PANEL_IDS.regionsWest, []);
+    expect((await config.get("guild")).regions).toEqual(["東京"]);
+  });
+
   it("re-checks permissions on every panel action and ignores unknown values", async () => {
     expect(await press(PANEL_IDS.shaking, [], 0n)).toContain("サーバー管理");
     await press(PANEL_IDS.threshold, ["33"]);
@@ -143,9 +153,10 @@ describe("commands and settings panel", () => {
   });
 
   it("builds payloads that pass Discord's validation", async () => {
-    const settings = { ...(await config.get("guild")), channelId: "123456789012345678" };
+    const settings = { ...(await config.get("guild")), channelId: "123456789012345678", regions: [...PREFECTURES] };
     const { embeds, components } = buildSettingsPanel(settings);
     expect(() => [...embeds, ...components].forEach((part) => part.toJSON())).not.toThrow();
+    expect(components).toHaveLength(5);
     expect(quakeCommands[0]?.options?.map(({ name }) => name)).toContain("settings");
   });
 });

@@ -1,9 +1,11 @@
 import type { RawP2PQuakeEvent, RawUserquakeEvaluation } from "../types/p2pquake.js";
 import type { GuildQuakeSettings, QuakeEvent, QuakeEventDraft, QuakeSourceName } from "../types/quake.js";
 import { parseP2PQuakeTimestamp } from "../utils/time.js";
-import { findPrefecture } from "./area-codes.js";
+import { PREFECTURES, findPrefecture, isAreaInRegions, listAreaPrefectures } from "./prefectures.js";
 
 const MIN_AREA_CONFIDENCE = 0.4;
+/** Warnings are issued when intensity 5-lower or more is expected. */
+const WARNING_INTENSITY = 45;
 
 export function createDefaultGuildQuakeSettings(guildId: string): GuildQuakeSettings {
   return {
@@ -11,6 +13,7 @@ export function createDefaultGuildQuakeSettings(guildId: string): GuildQuakeSett
     enabled: false,
     channelId: null,
     thresholdIntensity: 0,
+    regions: [],
     notifyShaking: true,
     notifyTsunami: true,
     imageMode: "yahoo_best_effort",
@@ -121,6 +124,33 @@ export function hasActiveWarning(event: QuakeEvent): boolean {
   return event.eew !== null && !event.eew.cancelled;
 }
 
+/** Highest known or warned intensity in the given prefectures, or 0. An empty list means all of Japan. */
+export function getIntensityIn(event: QuakeEvent, regions: readonly string[]): number {
+  const isWarned =
+    hasActiveWarning(event) &&
+    (event.eew?.areas.length === 0 || event.eew?.areas.some(({ pref }) => isAreaInRegions(pref, regions)));
+  const hasBreakdown = Object.keys(event.intensities).length > 0;
+  const reported =
+    regions.length === 0 || !hasBreakdown
+      ? (event.maxIntensity ?? 0)
+      : Math.max(...regions.map((region) => event.intensities[region] ?? 0));
+  return Math.max(reported, isWarned ? WARNING_INTENSITY : 0);
+}
+
+function summarizeIntensities(points: { pref: string; scale: number }[]): Record<string, number> {
+  const highest = new Map<string, number>();
+  for (const { pref, scale } of points) {
+    const [prefecture] = listAreaPrefectures(pref);
+    if (prefecture && scale > (highest.get(prefecture) ?? 0)) {
+      highest.set(prefecture, scale);
+    }
+  }
+  // A fixed order keeps equal results from different sources identical.
+  return Object.fromEntries(
+    PREFECTURES.filter((name) => highest.has(name)).map((name) => [name, highest.get(name) as number])
+  );
+}
+
 export function normalizeHypocenterName(value: string | undefined): string | null {
   if (typeof value !== "string") {
     return null;
@@ -204,6 +234,7 @@ export function createDraftFromRawP2PQuakeEvent(
     maxIntensity,
     tsunamiStatus: raw.earthquake?.domesticTsunami ?? raw.earthquake?.foreignTsunami ?? null,
     issueType,
+    intensities: summarizeIntensities(raw.points ?? []),
     status: mapDraftStatus(issueType),
     source,
     rawPayload: JSON.stringify(raw)
@@ -233,6 +264,7 @@ export function createPreliminaryEvent(id: string, occurredAt: number, rawPayloa
     sourcesSeen: ["p2pquake"],
     eew: null,
     feltAreas: [],
+    intensities: {},
     lastIssuedAt: null,
     imageUrl: null,
     sourceUrl: null,

@@ -14,6 +14,7 @@ A Discord bot for earthquake alerts in Japan. It posts one message per earthquak
 - Updates the same message from the first intensity report to the final details
 - Also replies to the message for warnings and cancellations, because edits do not trigger notifications
 - Announces tsunami warnings and advisories, along with changes and cancellations
+- Can notify only when the prefectures you choose are affected
 - Recovers information missed while disconnected, and keeps reporting earthquakes from JMA data if P2PQuake goes down
 - Attaches the intensity map from Yahoo! JAPAN Weather & Disaster
 
@@ -28,6 +29,14 @@ A Discord bot for earthquake alerts in Japan. It posts one message per earthquak
 Weak earthquakes are often not detected from user reports. In that case, the JMA announcement is the first notification.
 
 Shaking alerts are sent before any intensity is known, so the minimum intensity setting does not apply to them. You can turn them off with `/quake settings`.
+
+### Region filter
+
+Choose prefectures in `/quake settings` to receive only information that affects them. With none selected, the bot covers all of Japan.
+
+- Earthquake reports are sent when the intensity in the chosen prefectures reaches the minimum intensity. Overseas earthquakes are not sent.
+- Early warnings, tsunami alerts and shaking alerts are sent when their areas include a chosen prefecture.
+- Once a message is posted, it keeps being updated even if later reports no longer match.
 
 ### Tsunami
 
@@ -53,7 +62,7 @@ Invite the bot with the `bot` and `applications.commands` scopes and these permi
 | Command | Description | Required permission |
 |---|---|---|
 | `/quake setup` | Send alerts to the current channel | Manage Server |
-| `/quake settings` | Set the channel, minimum intensity, shaking alerts and tsunami alerts | Manage Server |
+| `/quake settings` | Set the channel, minimum intensity, regions, shaking alerts and tsunami alerts | Manage Server |
 | `/quake disable` | Turn alerts off | Manage Server |
 | `/quake test` | Send a test alert | Manage Server |
 | `/quake status` | Show the current settings | None |

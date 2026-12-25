@@ -3,6 +3,8 @@ import type { EewWarning, QuakeEvent } from "../types/quake.js";
 import { isPreliminary } from "../domain/quake-event.js";
 import { dateTimeFormat, formatScaleLabel } from "./format.js";
 
+const MAX_FELT_AREAS = 5;
+
 function formatDepth(depthKm: number | null): string {
   if (depthKm === null) {
     return "不明";
@@ -141,7 +143,7 @@ function formatWarningAreas(eew: EewWarning): string {
 function buildPreliminaryEmbed(event: QuakeEvent): EmbedBuilder {
   const embed = new EmbedBuilder();
   const time = dateTimeFormat.format(event.occurredAt);
-  const feltAreas = event.feltAreas.join("、") || "不明";
+  const feltAreas = event.feltAreas.slice(0, MAX_FELT_AREAS).join("、") || "不明";
 
   if (event.status === "suspected") {
     return embed

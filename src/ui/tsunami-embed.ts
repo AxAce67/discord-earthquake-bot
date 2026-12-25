@@ -45,7 +45,7 @@ function formatAreas(areas: TsunamiArea[]): string {
 }
 
 export function buildTsunamiEmbed(tsunami: TsunamiEvent): EmbedBuilder {
-  const highest = getHighestGrade(tsunami);
+  const highest = getHighestGrade(tsunami.areas);
   const embed = new EmbedBuilder()
     .setFooter({ text: "気象庁などの公式情報も確認してください" })
     .setTimestamp(new Date(tsunami.issuedAt));

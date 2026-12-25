@@ -35,6 +35,7 @@ function mapSettings(row: Record<string, unknown>): GuildQuakeSettings {
     enabled: Number(row.enabled) === 1,
     channelId: toNullableString(row.channel_id),
     thresholdIntensity: Number(row.threshold_intensity ?? 0),
+    regions: parseJson<string[]>(row.regions, []),
     notifyShaking: Number(row.notify_shaking) === 1,
     notifyTsunami: Number(row.notify_tsunami) === 1,
     imageMode: "yahoo_best_effort",
@@ -62,6 +63,7 @@ function mapEvent(row: Record<string, unknown>): QuakeEvent {
     rawAuthoritativePayload: toNullableString(row.raw_authoritative_payload),
     sourcesSeen: parseJson<QuakeSourceName[]>(row.sources_seen, []),
     jmaEventId: toNullableString(row.jma_event_id),
+    intensities: parseJson<Record<string, number>>(row.intensities, {}),
     eew: parseJson<QuakeEvent["eew"]>(row.eew, null),
     feltAreas: parseJson<string[]>(row.felt_areas, []),
     lastIssuedAt: toNullableNumber(row.last_issued_at),
@@ -112,15 +114,17 @@ export class GuildSettingsRepository {
         enabled,
         channel_id,
         threshold_intensity,
+        regions,
         notify_shaking,
         notify_tsunami,
         image_mode,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(guild_id) DO UPDATE SET
         enabled = excluded.enabled,
         channel_id = excluded.channel_id,
         threshold_intensity = excluded.threshold_intensity,
+        regions = excluded.regions,
         notify_shaking = excluded.notify_shaking,
         notify_tsunami = excluded.notify_tsunami,
         image_mode = excluded.image_mode,
@@ -129,6 +133,7 @@ export class GuildSettingsRepository {
       settings.enabled ? 1 : 0,
       settings.channelId,
       settings.thresholdIntensity,
+      JSON.stringify(settings.regions),
       settings.notifyShaking ? 1 : 0,
       settings.notifyTsunami ? 1 : 0,
       settings.imageMode,
@@ -209,6 +214,7 @@ export class QuakeEventRepository {
         raw_authoritative_payload,
         sources_seen,
         jma_event_id,
+        intensities,
         eew,
         eew_event_id,
         felt_areas,
@@ -217,7 +223,7 @@ export class QuakeEventRepository {
         source_url,
         created_at,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         canonical_event_id = excluded.canonical_event_id,
         temporary_event_key = excluded.temporary_event_key,
@@ -235,6 +241,7 @@ export class QuakeEventRepository {
         raw_authoritative_payload = excluded.raw_authoritative_payload,
         sources_seen = excluded.sources_seen,
         jma_event_id = excluded.jma_event_id,
+        intensities = excluded.intensities,
         eew = excluded.eew,
         eew_event_id = excluded.eew_event_id,
         felt_areas = excluded.felt_areas,
@@ -260,6 +267,7 @@ export class QuakeEventRepository {
       event.rawAuthoritativePayload,
       JSON.stringify(event.sourcesSeen),
       event.jmaEventId,
+      JSON.stringify(event.intensities),
       event.eew ? JSON.stringify(event.eew) : null,
       event.eew?.eventId ?? null,
       JSON.stringify(event.feltAreas),

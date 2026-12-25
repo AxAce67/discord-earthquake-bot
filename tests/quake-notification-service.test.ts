@@ -33,6 +33,7 @@ describe("QuakeNotificationService", () => {
       channelId,
       enabled: true,
       thresholdIntensity: 0,
+      regions: [],
       notifyShaking: true,
       notifyTsunami: true,
       imageMode: "yahoo_best_effort",

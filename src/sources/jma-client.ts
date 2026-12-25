@@ -1,4 +1,5 @@
 import type { AppConfig } from "../config/env.js";
+import { findPrefectureByJisCode } from "../domain/prefectures.js";
 import type { RawP2PQuakeEvent } from "../types/p2pquake.js";
 
 export interface JmaReport {
@@ -17,6 +18,7 @@ export interface RawJmaEntry {
   cod: string;
   mag: string;
   maxi: string;
+  int?: { code: string; maxi: string }[];
 }
 
 const ISSUE_TYPES: Readonly<Record<string, string>> = {
@@ -91,7 +93,11 @@ export function parseJmaEntry(entry: RawJmaEntry): JmaReport | null {
           depth: location?.[3] ? Math.abs(Number(location[3])) / 1000 : -1,
           magnitude: Number.isNaN(magnitude) ? -1 : magnitude
         }
-      }
+      },
+      points: (entry.int ?? []).map(({ code, maxi }) => ({
+        pref: findPrefectureByJisCode(code) ?? "",
+        scale: SCALES[maxi] ?? -1
+      }))
     }
   };
 }

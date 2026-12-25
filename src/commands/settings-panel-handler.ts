@@ -7,7 +7,14 @@ import {
 import { checkChannelAccess } from "../services/channel-access.js";
 import { QuakeConfigService, type GuildSettingsChanges } from "../services/quake-config-service.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
-import { PANEL_IDS, THRESHOLDS, buildSettingsPanel } from "../ui/settings-panel.js";
+import { PREFECTURES } from "../domain/prefectures.js";
+import {
+  EAST_PREFECTURES,
+  PANEL_IDS,
+  THRESHOLDS,
+  WEST_PREFECTURES,
+  buildSettingsPanel
+} from "../ui/settings-panel.js";
 
 export class SettingsPanelHandler {
   constructor(
@@ -63,6 +70,16 @@ export class SettingsPanelHandler {
       const access = await checkChannelAccess(interaction.guild, channelId);
       // Choosing the first channel also starts notifications; later changes keep them as they are.
       return access.ok ? { channelId, enabled: current.enabled || current.channelId === null } : access.reason;
+    }
+
+    if (interaction.customId === PANEL_IDS.regionsEast || interaction.customId === PANEL_IDS.regionsWest) {
+      // Each menu covers half of the country, so keep what the other one selected.
+      const covered = interaction.customId === PANEL_IDS.regionsEast ? EAST_PREFECTURES : WEST_PREFECTURES;
+      const selected = interaction.isStringSelectMenu() ? interaction.values : [];
+      const regions = PREFECTURES.filter((name) =>
+        (covered.includes(name) ? selected : current.regions).includes(name)
+      );
+      return { regions };
     }
 
     if (interaction.isStringSelectMenu()) {

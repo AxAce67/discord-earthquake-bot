@@ -8,7 +8,7 @@ import {
   type TextChannel
 } from "discord.js";
 import { GuildSettingsRepository, QuakeNotificationRepository } from "../storage/repositories.js";
-import type { QuakeEvent } from "../types/quake.js";
+import type { GuildQuakeSettings, QuakeEvent } from "../types/quake.js";
 import type { TsunamiEvent } from "../types/tsunami.js";
 import { buildQuakeEmbed } from "../ui/quake-embed.js";
 import { KeyedQueue } from "../utils/async.js";
@@ -19,7 +19,7 @@ const DELIVERY_CONCURRENCY = 20;
 const PRIORITY = { update: 0, first: 1, alert: 2 } as const;
 
 interface Delivery {
-  guildId: string;
+  settings: GuildQuakeSettings;
   channelId: string;
   notice: Notice;
 }
@@ -33,8 +33,8 @@ export class QuakeNotificationService {
   private readonly deliveries = new DeliveryQueue<Delivery>(
     DELIVERY_CONCURRENCY,
     (delivery) => this.deliver(delivery),
-    (error, { guildId, channelId, notice }) =>
-      this.logger.error({ err: error, guildId, channelId, noticeId: notice.id }, "Failed to deliver notification")
+    (error, { settings, channelId, notice }) =>
+      this.logger.error({ err: error, guildId: settings.guildId, channelId, noticeId: notice.id }, "Failed to deliver notification")
   );
 
   constructor(
@@ -79,6 +79,7 @@ export class QuakeNotificationService {
       sourcesSeen: ["p2pquake", "jma", "yahoo"],
       eew: null,
       feltAreas: [],
+      intensities: {},
       lastIssuedAt: now,
       imageUrl: null,
       sourceUrl: null,
@@ -110,19 +111,20 @@ export class QuakeNotificationService {
         continue;
       }
 
-      const isAlert = notice.isUrgent || (record && notice.nextAlert(record.alertState) !== null);
+      const isAlert = notice.isUrgent || (record && notice.nextAlert(record.alertState, settings) !== null);
       const priority = isAlert ? PRIORITY.alert : record ? PRIORITY.update : PRIORITY.first;
-      this.deliveries.push(key, { guildId, channelId, notice }, priority);
+      this.deliveries.push(key, { settings, channelId, notice }, priority);
     }
   }
 
-  private async deliver({ guildId, channelId, notice }: Delivery): Promise<void> {
+  private async deliver({ settings, channelId, notice }: Delivery): Promise<void> {
+    const { guildId } = settings;
     const existing = await this.notifications.load(notice.id, guildId);
     if (!existing && !notice.canStart) {
       return;
     }
 
-    const alert = existing ? notice.nextAlert(existing.alertState) : null;
+    const alert = existing ? notice.nextAlert(existing.alertState, settings) : null;
     const isUnchanged = existing?.lastRenderHash === notice.fingerprint;
     if (isUnchanged && !alert) {
       return;
@@ -162,7 +164,7 @@ export class QuakeNotificationService {
       imageUrl: notice.imageUrl,
       sourceUrl: notice.sourceUrl,
       imageStatus: notice.imageUrl ? "attached" : "pending",
-      alertState: notice.settledState(existing?.alertState ?? "none"),
+      alertState: notice.settledState(existing?.alertState ?? "none", settings),
       updatedAt: Date.now()
     });
     this.logger.info(

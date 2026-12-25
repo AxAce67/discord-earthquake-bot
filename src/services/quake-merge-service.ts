@@ -14,8 +14,6 @@ import {
 import { MATCH_WINDOW_MS, isAlreadyReported, matchReport, matchWarning } from "../domain/quake-matching.js";
 import { parseP2PQuakeTimestamp } from "../utils/time.js";
 
-const MAX_FELT_AREAS = 5;
-
 export interface MergeResult {
   event: QuakeEvent;
   isNew: boolean;
@@ -103,7 +101,7 @@ export class QuakeMergeService {
     const felt = listFeltPrefectures(raw);
     const existing = await this.events.findById(id);
     if (existing) {
-      const feltAreas = [...new Set([...existing.feltAreas, ...felt])].slice(0, MAX_FELT_AREAS);
+      const feltAreas = [...new Set([...existing.feltAreas, ...felt])];
       if (existing.status !== "suspected" || feltAreas.length === existing.feltAreas.length) {
         return null;
       }
@@ -118,7 +116,7 @@ export class QuakeMergeService {
     return this.saveNew({
       ...createPreliminaryEvent(id, startedAt, JSON.stringify(raw)),
       status: "suspected",
-      feltAreas: felt.slice(0, MAX_FELT_AREAS)
+      feltAreas: felt
     });
   }
 
@@ -206,6 +204,7 @@ export class QuakeMergeService {
         sourcesSeen: [draft.source],
         eew: null,
         feltAreas: [],
+        intensities: draft.intensities,
         lastIssuedAt: draft.issuedAt,
         imageUrl: null,
         sourceUrl: null,
@@ -234,6 +233,10 @@ export class QuakeMergeService {
       depthKm: pick(existing.depthKm, draft.depthKm),
       magnitude: pick(existing.magnitude, draft.magnitude),
       maxIntensity: pick(existing.maxIntensity, draft.maxIntensity),
+      intensities:
+        Object.keys(draft.intensities).length > 0 && (isLatest || Object.keys(existing.intensities).length === 0)
+          ? draft.intensities
+          : existing.intensities,
       tsunamiStatus: pick(existing.tsunamiStatus, draft.tsunamiStatus),
       issueType:
         getIssueRank(draft.issueType) >= getIssueRank(existing.issueType) ? draft.issueType : existing.issueType,
@@ -273,6 +276,7 @@ function hasEventMeaningfulChanges(before: QuakeEvent, after: QuakeEvent): boole
   return (
     before.sourcesSeen.length !== after.sourcesSeen.length ||
     before.feltAreas.length !== after.feltAreas.length ||
+    JSON.stringify(before.intensities) !== JSON.stringify(after.intensities) ||
     JSON.stringify(before.eew) !== JSON.stringify(after.eew) ||
     MEANINGFUL_FIELDS.some((field) => before[field] !== after[field])
   );

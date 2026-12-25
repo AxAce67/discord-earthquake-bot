@@ -1,5 +1,5 @@
 import type { RawTsunamiEvent } from "../types/p2pquake.js";
-import type { TsunamiArea, TsunamiEvent, TsunamiGrade } from "../types/tsunami.js";
+import type { TsunamiArea, TsunamiGrade } from "../types/tsunami.js";
 
 const GRADES: Readonly<Record<string, TsunamiGrade>> = {
   MajorWarning: "major",
@@ -13,8 +13,8 @@ export function getGradeRank(grade: TsunamiGrade): number {
   return GRADE_RANKS[grade];
 }
 
-export function getHighestGrade(tsunami: TsunamiEvent): TsunamiGrade {
-  return tsunami.areas.reduce<TsunamiGrade>(
+export function getHighestGrade(areas: readonly TsunamiArea[]): TsunamiGrade {
+  return areas.reduce<TsunamiGrade>(
     (highest, { grade }) => (getGradeRank(grade) > getGradeRank(highest) ? grade : highest),
     "unknown"
   );

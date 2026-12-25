@@ -110,10 +110,12 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
 
   await addMissingColumns(db, "guild_quake_settings", {
     notify_shaking: "INTEGER NOT NULL DEFAULT 1",
+    regions: "TEXT NOT NULL DEFAULT '[]'",
     notify_tsunami: "INTEGER NOT NULL DEFAULT 1"
   });
   await addMissingColumns(db, "quake_events", {
     jma_event_id: "TEXT",
+    intensities: "TEXT",
     eew: "TEXT",
     eew_event_id: "TEXT",
     felt_areas: "TEXT NOT NULL DEFAULT '[]'",

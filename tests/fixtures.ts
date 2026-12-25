@@ -52,6 +52,7 @@ export function quakeEvent(overrides: Partial<QuakeEvent> = {}): QuakeEvent {
     sourcesSeen: ["p2pquake"],
     eew: null,
     feltAreas: [],
+    intensities: {},
     lastIssuedAt: null,
     imageUrl: null,
     sourceUrl: null,

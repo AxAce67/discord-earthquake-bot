@@ -26,7 +26,7 @@ export const quakeCommands = [
       subcommand.setName("setup").setDescription("このチャンネルを地震通知チャンネルに設定します")
     )
     .addSubcommand((subcommand) =>
-      subcommand.setName("settings").setDescription("通知先、震度、揺れ検知などをまとめて設定します")
+      subcommand.setName("settings").setDescription("通知先、震度、地域などをまとめて設定します")
     )
     .addSubcommand((subcommand) =>
       subcommand.setName("disable").setDescription("このサーバーでの地震通知を無効化します")
@@ -115,7 +115,7 @@ export class QuakeCommandHandler {
 
     await this.configService.update(interaction.guildId, { enabled: true, channelId: interaction.channelId });
     await interaction.editReply({
-      content: "このチャンネルに地震を通知します。\n震度や揺れ検知の設定は `/quake settings` で変えられます。"
+      content: "このチャンネルに地震を通知します。\n震度や地域などの設定は `/quake settings` で変えられます。"
     });
   }
 
