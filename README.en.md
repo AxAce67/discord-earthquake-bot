@@ -1,8 +1,8 @@
-# discord-earthquake-bot
+# PWave
 
 [日本語](README.md) | English
 
-A Discord bot for earthquake alerts in Japan. It posts one message per earthquake and keeps updating it as new information arrives. Messages are in Japanese by default; switch to English under "Mentions & language" ("メンション・言語") in `/quake settings`.
+A Discord bot for earthquake and tsunami alerts in Japan. It posts one message per earthquake and keeps updating it as new information arrives. Messages are in Japanese by default; switch to English under "Mentions & language" ("メンション・言語") in `/quake settings`.
 
 > [!WARNING]
 > This is an unofficial bot. Information may be delayed, wrong or missing. Always check official sources such as the Japan Meteorological Agency (JMA) before making safety decisions.

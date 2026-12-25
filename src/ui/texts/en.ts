@@ -258,7 +258,7 @@ export const en: Texts = {
   },
 
   help: {
-    title: "How to use the earthquake bot",
+    title: "How to use PWave",
     description: "Posts one message per earthquake or tsunami and keeps updating it as new information arrives.",
     sections: [
       {

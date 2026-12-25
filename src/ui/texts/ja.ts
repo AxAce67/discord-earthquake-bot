@@ -247,7 +247,7 @@ export const ja = {
   },
 
   help: {
-    title: "地震通知 bot の使い方",
+    title: "PWave の使い方",
     description: "地震や津波の情報を、1つの出来事につき1通で知らせ、続報が届くたびに更新します。",
     sections: [
       {

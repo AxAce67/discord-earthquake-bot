@@ -40,7 +40,7 @@ export class YahooImageClient {
   private async fetchText(url: string): Promise<string | null> {
     const response = await fetch(url, {
       headers: {
-        "user-agent": "discord-earthquake-bot/0.1"
+        "user-agent": "pwave/0.1"
       },
       signal: AbortSignal.timeout(this.config.YAHOO_HTTP_TIMEOUT_MS)
     });

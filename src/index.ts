@@ -16,7 +16,7 @@ async function main(): Promise<void> {
   });
 
   client.once("clientReady", () => {
-    logger.info({ user: client.user?.tag }, "Discord quake bot is ready");
+    logger.info({ user: client.user?.tag }, "PWave is ready");
     ingestService.start();
   });
 
@@ -26,7 +26,7 @@ async function main(): Promise<void> {
       return;
     }
     isShuttingDown = true;
-    logger.info({ signal }, "Shutting down quake bot");
+    logger.info({ signal }, "Shutting down PWave");
     await ingestService.stop().catch((error) => logger.error({ err: error }, "Failed to stop ingest service"));
     await client.destroy();
     await database.close().catch((error) => logger.error({ err: error }, "Failed to close database"));
