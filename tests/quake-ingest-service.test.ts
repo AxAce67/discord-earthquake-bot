@@ -121,7 +121,10 @@ describe("QuakeIngestService", () => {
     ]);
     expect(new Set(sent.slice(0, 3).map(({ id }) => id)).size).toBe(1);
     expect(sent[3]?.id).not.toBe(sent[0]?.id);
-    expect(sent[0]?.areas[0]).toMatchObject({ arrival: "25日 08:40頃", height: "３ｍ" });
+    expect(sent[0]?.areas[0]).toMatchObject({
+      arrival: { time: Date.parse("2026-12-25T08:40:00+09:00"), condition: null },
+      height: "３ｍ"
+    });
   });
 
   it("recovers a missed tsunami even when the quake history is unavailable", async () => {

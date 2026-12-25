@@ -38,6 +38,9 @@ function mapSettings(row: Record<string, unknown>): GuildQuakeSettings {
     regions: parseJson<string[]>(row.regions, []),
     notifyShaking: Number(row.notify_shaking) === 1,
     notifyTsunami: Number(row.notify_tsunami) === 1,
+    mentionRoleId: toNullableString(row.mention_role_id),
+    mentionThreshold: Number(row.mention_threshold),
+    language: row.language === "en" ? "en" : "ja",
     deliveryFailedAt: toNullableNumber(row.delivery_failed_at),
     imageMode: "yahoo_best_effort",
     updatedAt: Number(row.updated_at)
@@ -86,6 +89,7 @@ function mapNotification(row: Record<string, unknown>): NotificationRecord {
     sourceUrl: toNullableString(row.source_url),
     imageStatus: String(row.image_status) as NotificationRecord["imageStatus"],
     alertState: String(row.alert_state) as NotificationRecord["alertState"],
+    mentioned: Number(row.mentioned) === 1,
     updatedAt: Number(row.updated_at)
   };
 }
@@ -133,9 +137,12 @@ export class GuildSettingsRepository {
         regions,
         notify_shaking,
         notify_tsunami,
+        mention_role_id,
+        mention_threshold,
+        language,
         image_mode,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(guild_id) DO UPDATE SET
         enabled = excluded.enabled,
         channel_id = excluded.channel_id,
@@ -143,6 +150,9 @@ export class GuildSettingsRepository {
         regions = excluded.regions,
         notify_shaking = excluded.notify_shaking,
         notify_tsunami = excluded.notify_tsunami,
+        mention_role_id = excluded.mention_role_id,
+        mention_threshold = excluded.mention_threshold,
+        language = excluded.language,
         image_mode = excluded.image_mode,
         delivery_failed_at = NULL,
         updated_at = excluded.updated_at`,
@@ -153,6 +163,9 @@ export class GuildSettingsRepository {
       JSON.stringify(settings.regions),
       settings.notifyShaking ? 1 : 0,
       settings.notifyTsunami ? 1 : 0,
+      settings.mentionRoleId,
+      settings.mentionThreshold,
+      settings.language,
       settings.imageMode,
       settings.updatedAt
     );
@@ -392,8 +405,9 @@ export class QuakeNotificationRepository {
         source_url,
         image_status,
         alert_state,
+        mentioned,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(event_id, guild_id) DO UPDATE SET
         channel_id = excluded.channel_id,
         message_id = excluded.message_id,
@@ -402,6 +416,7 @@ export class QuakeNotificationRepository {
         source_url = excluded.source_url,
         image_status = excluded.image_status,
         alert_state = excluded.alert_state,
+        mentioned = excluded.mentioned,
         updated_at = excluded.updated_at`,
       record.eventId,
       record.guildId,
@@ -412,6 +427,7 @@ export class QuakeNotificationRepository {
       record.sourceUrl,
       record.imageStatus,
       record.alertState,
+      record.mentioned ? 1 : 0,
       record.updatedAt
     );
   }

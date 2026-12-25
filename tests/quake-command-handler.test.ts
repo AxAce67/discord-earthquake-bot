@@ -4,11 +4,13 @@ import {
   PermissionFlagsBits,
   PermissionsBitField,
   type ChatInputCommandInteraction,
+  type Guild,
   type MessageComponentInteraction
 } from "discord.js";
 import { QuakeCommandHandler, quakeCommands } from "../src/commands/quake-command-handler.js";
 import { SettingsPanelHandler } from "../src/commands/settings-panel-handler.js";
 import { PREFECTURES } from "../src/domain/prefectures.js";
+import { findProblems } from "../src/services/channel-access.js";
 import { QuakeConfigService } from "../src/services/quake-config-service.js";
 import type { QuakeNotificationService } from "../src/services/quake-notification-service.js";
 import { createDatabase } from "../src/storage/database.js";
@@ -46,7 +48,8 @@ describe("commands and settings panel", () => {
       guildId: "guild",
       channelId: "channel",
       guild: {
-        members: { me: {} },
+        members: { me: { permissions: new PermissionsBitField(0n) } },
+        roles: { fetch: async (id: string) => (id === "gone" ? null : { mentionable: id === "open" }) },
         channels: {
           fetch: async () => ({
             type: ChannelType.GuildText,
@@ -86,9 +89,7 @@ describe("commands and settings panel", () => {
       ...interaction,
       customId,
       values,
-      isChannelSelectMenu: () => customId === PANEL_IDS.channel,
-      isStringSelectMenu: () =>
-        ([PANEL_IDS.threshold, PANEL_IDS.regionsEast, PANEL_IDS.regionsWest] as string[]).includes(customId)
+      isAnySelectMenu: () => true
     } as unknown as MessageComponentInteraction);
     return messages.join("\n");
   }
@@ -137,6 +138,26 @@ describe("commands and settings panel", () => {
     expect((await config.get("guild")).regions).toEqual(["東京", "大阪", "沖縄"]);
     await press(PANEL_IDS.regionsWest, []);
     expect((await config.get("guild")).regions).toEqual(["東京"]);
+  });
+
+  it("saves the mention and language, and points out roles that cannot be mentioned", async () => {
+    await press(PANEL_IDS.mentionRole, ["closed"]);
+    await press(PANEL_IDS.mentionThreshold, ["50"]);
+    await press(PANEL_IDS.language, ["en"]);
+    const settings = await config.get("guild");
+    expect(settings).toMatchObject({ mentionRoleId: "closed", mentionThreshold: 50, language: "en" });
+    expect(await command("help", 0n)).toBe("");
+    expect(await command("setup", 0n)).toContain("Manage Server");
+
+    const { guild } = base(MANAGER).interaction;
+    const problemFor = (mentionRoleId: string) =>
+      findProblems(guild as unknown as Guild, { channelId: "channel", mentionRoleId });
+    expect(await problemFor("closed")).toEqual({ channel: null, mention: "forbidden" });
+    expect((await problemFor("gone")).mention).toBe("missing");
+    expect((await problemFor("open")).mention).toBeNull();
+
+    await press(PANEL_IDS.mentionRole, []);
+    expect((await config.get("guild")).mentionRoleId).toBeNull();
   });
 
   it("re-checks permissions on every panel action and ignores unknown values", async () => {

@@ -61,8 +61,8 @@ describe("region filter", () => {
         cancelled: false,
         updatedAt: 1,
         areas: [
-          { name: "岩手県", grade: "major", arrival: null, height: null },
-          { name: "福島県", grade: fukushima, arrival: null, height: null }
+          { name: "岩手県", grade: "major", arrival: { time: null, condition: null }, height: null },
+          { name: "福島県", grade: fukushima, arrival: { time: null, condition: null }, height: null }
         ]
       });
     const settings = follow(["福島"]);

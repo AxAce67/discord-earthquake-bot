@@ -4,7 +4,15 @@ import type { GuildQuakeSettings } from "../types/quake.js";
 export type GuildSettingsChanges = Partial<
   Pick<
     GuildQuakeSettings,
-    "enabled" | "channelId" | "thresholdIntensity" | "regions" | "notifyShaking" | "notifyTsunami"
+    | "enabled"
+    | "channelId"
+    | "thresholdIntensity"
+    | "regions"
+    | "notifyShaking"
+    | "notifyTsunami"
+    | "mentionRoleId"
+    | "mentionThreshold"
+    | "language"
   >
 >;
 

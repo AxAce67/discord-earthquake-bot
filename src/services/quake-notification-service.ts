@@ -5,7 +5,7 @@ import {
   type Client
 } from "discord.js";
 import { GuildSettingsRepository, QuakeNotificationRepository } from "../storage/repositories.js";
-import type { GuildQuakeSettings, QuakeEvent } from "../types/quake.js";
+import type { AlertState, GuildQuakeSettings, Language, NotificationRecord, QuakeEvent } from "../types/quake.js";
 import type { TsunamiEvent } from "../types/tsunami.js";
 import type { NoticeMessage } from "../ui/format.js";
 import { buildTestMessage } from "../ui/quake-message.js";
@@ -24,7 +24,31 @@ interface Delivery {
   notice: Notice;
 }
 
+interface Reply {
+  state: AlertState;
+  message: string;
+  mentions: boolean;
+}
+
 const NO_MENTIONS = { parse: [] };
+
+/** Edits do not ping anyone, so important changes are also sent as a reply. */
+function planReply(notice: Notice, settings: GuildQuakeSettings, record: NotificationRecord): Reply | null {
+  const mentionText = settings.mentionRoleId ? notice.mentionText(settings) : null;
+  const alert = notice.nextAlert(record.alertState, settings);
+  if (alert) {
+    return { ...alert, mentions: mentionText !== null && alert.state !== "cancelled" };
+  }
+  return mentionText !== null && !record.mentioned
+    ? { state: record.alertState, message: mentionText, mentions: true }
+    : null;
+}
+
+function withMention(content: string, { mentionRoleId }: GuildQuakeSettings, mentions: boolean) {
+  return mentions && mentionRoleId
+    ? { content: `<@&${mentionRoleId}> ${content}`, allowedMentions: { roles: [mentionRoleId], repliedUser: false } }
+    : { content, allowedMentions: { ...NO_MENTIONS, repliedUser: false } };
+}
 
 export class QuakeNotificationService {
   private readonly publishQueue = new KeyedQueue();
@@ -57,8 +81,8 @@ export class QuakeNotificationService {
     return this.deliveries.idle();
   }
 
-  async sendTestNotification(channel: NotificationChannel): Promise<void> {
-    await channel.send({ ...buildTestMessage(), allowedMentions: NO_MENTIONS });
+  async sendTestNotification(channel: NotificationChannel, language: Language): Promise<void> {
+    await channel.send({ ...buildTestMessage(language), allowedMentions: NO_MENTIONS });
   }
 
   private publish(notice: Notice): Promise<void> {
@@ -82,7 +106,7 @@ export class QuakeNotificationService {
         continue;
       }
 
-      const isAlert = notice.isUrgent || (record && notice.nextAlert(record.alertState, settings) !== null);
+      const isAlert = notice.isUrgent || (record && planReply(notice, settings, record) !== null);
       const priority = isAlert ? PRIORITY.alert : record ? PRIORITY.update : PRIORITY.first;
       this.deliveries.push(key, { settings, channelId, notice }, priority);
     }
@@ -95,9 +119,10 @@ export class QuakeNotificationService {
       return;
     }
 
-    const alert = existing ? notice.nextAlert(existing.alertState, settings) : null;
-    const isUnchanged = existing?.lastRenderHash === notice.fingerprint;
-    if (isUnchanged && !alert) {
+    const reply = existing ? planReply(notice, settings, existing) : null;
+    const { message, fingerprint } = notice.view(settings.language);
+    const isUnchanged = existing?.lastRenderHash === fingerprint;
+    if (isUnchanged && !reply) {
       return;
     }
 
@@ -109,35 +134,37 @@ export class QuakeNotificationService {
     }
 
     const isSameChannel = existing?.channelId === channelId;
-    if (existing && alert && isSameChannel) {
-      // Reply and record it before editing, so a failed edit cannot repeat the alert.
+    if (existing && reply && isSameChannel) {
+      // Send and record it before editing, so a failed edit cannot repeat the alert.
       await channel.send({
-        content: alert.message,
-        reply: { messageReference: existing.messageId, failIfNotExists: false },
-        allowedMentions: { parse: [], repliedUser: false }
+        ...withMention(reply.message, settings, reply.mentions),
+        reply: { messageReference: existing.messageId, failIfNotExists: false }
       });
-      existing.alertState = alert.state;
+      existing.alertState = reply.state;
+      existing.mentioned ||= reply.mentions;
       await this.notifications.save(existing);
       if (isUnchanged) {
         return;
       }
     }
 
-    const edited = isSameChannel && (await this.tryEdit(channel, existing.messageId, notice.message));
+    const edited = isSameChannel && (await this.tryEdit(channel, existing, settings, message));
+    const mentions = !edited && !existing?.mentioned && notice.mentionText(settings) !== null;
     const messageId = edited
       ? existing.messageId
-      : (await channel.send({ ...notice.message, allowedMentions: NO_MENTIONS })).id;
+      : (await channel.send({ ...message, ...withMention(message.content, settings, mentions) })).id;
 
     await this.notifications.save({
       eventId: notice.id,
       guildId,
       channelId,
       messageId,
-      lastRenderHash: notice.fingerprint,
+      lastRenderHash: fingerprint,
       imageUrl: notice.imageUrl,
       sourceUrl: notice.sourceUrl,
       imageStatus: notice.imageUrl ? "attached" : "pending",
       alertState: notice.settledState(existing?.alertState ?? "none", settings),
+      mentioned: (existing?.mentioned ?? false) || (mentions && settings.mentionRoleId !== null),
       updatedAt: Date.now()
     });
     if (settings.deliveryFailedAt !== null) {
@@ -150,9 +177,17 @@ export class QuakeNotificationService {
   }
 
   /** Returns false only if the message was deleted; reposting on other errors would duplicate it. */
-  private async tryEdit(channel: NotificationChannel, messageId: string, message: NoticeMessage): Promise<boolean> {
+  private async tryEdit(
+    channel: NotificationChannel,
+    record: NotificationRecord,
+    settings: GuildQuakeSettings,
+    message: NoticeMessage
+  ): Promise<boolean> {
     try {
-      await channel.messages.edit(messageId, { ...message, allowedMentions: NO_MENTIONS });
+      await channel.messages.edit(record.messageId, {
+        ...message,
+        ...withMention(message.content, settings, record.mentioned)
+      });
       return true;
     } catch (error) {
       if (error instanceof DiscordAPIError && error.code === RESTJSONErrorCodes.UnknownMessage) {

@@ -112,7 +112,10 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
     notify_shaking: "INTEGER NOT NULL DEFAULT 1",
     regions: "TEXT NOT NULL DEFAULT '[]'",
     notify_tsunami: "INTEGER NOT NULL DEFAULT 1",
-    delivery_failed_at: "INTEGER"
+    delivery_failed_at: "INTEGER",
+    mention_role_id: "TEXT",
+    mention_threshold: "INTEGER NOT NULL DEFAULT 45",
+    language: "TEXT NOT NULL DEFAULT 'ja'"
   });
   await addMissingColumns(db, "quake_events", {
     jma_event_id: "TEXT",
@@ -126,7 +129,8 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
   });
   await addMissingColumns(db, "quake_notifications", {
     source_url: "TEXT",
-    alert_state: "TEXT NOT NULL DEFAULT 'none'"
+    alert_state: "TEXT NOT NULL DEFAULT 'none'",
+    mentioned: "INTEGER NOT NULL DEFAULT 0"
   });
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_quake_events_eew_event_id ON quake_events (eew_event_id);

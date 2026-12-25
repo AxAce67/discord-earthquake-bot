@@ -41,6 +41,9 @@ describe("QuakeNotificationService", () => {
       regions: [],
       notifyShaking: true,
       notifyTsunami: true,
+      mentionRoleId: null,
+      mentionThreshold: 45,
+      language: "ja",
       deliveryFailedAt: null,
       imageMode: "yahoo_best_effort",
       updatedAt: 1
@@ -192,7 +195,7 @@ describe("QuakeNotificationService", () => {
 
   it("replies when a tsunami alert is raised or lifted, but not when it is lowered", async () => {
     const send = async (issuedAt: number, grade: TsunamiGrade, cancelled = false) => {
-      const areas = [{ name: "福島県", grade, arrival: null, height: null }];
+      const areas = [{ name: "福島県", grade, arrival: { time: null, condition: null }, height: null }];
       await service.notifyTsunami({ id: "tsunami:1", issuedAt, cancelled, areas, updatedAt: 1 } satisfies TsunamiEvent);
       await service.idle();
     };
@@ -212,7 +215,7 @@ describe("QuakeNotificationService", () => {
     await settings.save({ ...(await settings.load("guild-a")), thresholdIntensity: 70 });
     await enable("guild-b", "b");
     await settings.save({ ...(await settings.load("guild-b")), notifyTsunami: false });
-    const areas = [{ name: "福島県", grade: "watch" as const, arrival: null, height: null }];
+    const areas = [{ name: "福島県", grade: "watch" as const, arrival: { time: null, condition: null }, height: null }];
     await service.notifyTsunami({ id: "tsunami:1", issuedAt: 1, cancelled: false, areas, updatedAt: 1 });
     await service.idle();
     expect(channels.a!.send).toHaveBeenCalledTimes(1);
@@ -239,5 +242,53 @@ describe("QuakeNotificationService", () => {
     channels.a!.send.mockRejectedValueOnce(new Error("timeout"));
     await notify(quakeEvent());
     expect(owner.send).not.toHaveBeenCalled();
+  });
+
+  describe("role mentions", () => {
+    const pings = () =>
+      (channels.a!.send.mock.calls as unknown as [{ content: string; allowedMentions: { roles?: string[] } }][])
+        .map(([payload]) => payload)
+        .filter(({ allowedMentions }) => allowedMentions.roles?.includes("role"));
+
+    beforeEach(async () => {
+      await settings.save({ ...(await settings.load("guild-a")), mentionRoleId: "role" });
+    });
+
+    it("pings once, on the update that reaches the threshold", async () => {
+      await notify(quakeEvent({ maxIntensity: 30 }));
+      expect(pings()).toHaveLength(0);
+      await notify(quakeEvent({ maxIntensity: 50 }));
+      await notify(quakeEvent({ maxIntensity: 55 }));
+      expect(pings()).toHaveLength(1);
+      expect(pings()[0]?.content).toContain("<@&role>");
+      expect(channels.a!.send).toHaveBeenCalledTimes(2);
+    });
+
+    it("pings with the first message when it is already strong enough", async () => {
+      await notify(quakeEvent({ maxIntensity: 50 }));
+      await notify(quakeEvent({ maxIntensity: 60 }));
+      expect(pings()).toHaveLength(1);
+      expect(channels.a!.send).toHaveBeenCalledTimes(1);
+    });
+
+    it("uses the intensity in the chosen regions", async () => {
+      await settings.save({ ...(await settings.load("guild-a")), regions: ["東京"] });
+      await notify(quakeEvent({ maxIntensity: 50, intensities: { 東京: 20, 茨城: 50 } }));
+      expect(channels.a!.send).toHaveBeenCalledTimes(1);
+      expect(pings()).toHaveLength(0);
+    });
+
+    it("pings for tsunami warnings and upgrades, but not for advisories or when lifted", async () => {
+      const send = async (issuedAt: number, grade: TsunamiGrade, cancelled = false) => {
+        const areas = [{ name: "福島県", grade, arrival: { time: null, condition: null }, height: null }];
+        await service.notifyTsunami({ id: "tsunami:1", issuedAt, cancelled, areas, updatedAt: 1 });
+        await service.idle();
+        return pings().length;
+      };
+      expect(await send(1, "watch")).toBe(0);
+      expect(await send(2, "warning")).toBe(1);
+      expect(await send(3, "major")).toBe(2);
+      expect(await send(4, "major", true)).toBe(2);
+    });
   });
 });

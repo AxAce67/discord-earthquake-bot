@@ -8,6 +8,7 @@ export type QuakeEventStatus =
   | "final";
 export type AlertState = "none" | "watch" | "warning" | "major" | "cancelled";
 export type QuakeImageStatus = "pending" | "attached" | "unavailable";
+export type Language = "ja" | "en";
 export type ImageMode = "yahoo_best_effort";
 export type QuakeSourceName = "p2pquake" | "jma" | "yahoo";
 
@@ -20,6 +21,9 @@ export interface GuildQuakeSettings {
   regions: string[];
   notifyShaking: boolean;
   notifyTsunami: boolean;
+  mentionRoleId: string | null;
+  mentionThreshold: number;
+  language: Language;
   imageMode: ImageMode;
   /** Set while a delivery problem has been reported to the server. */
   deliveryFailedAt: number | null;
@@ -84,6 +88,8 @@ export interface NotificationRecord {
   sourceUrl: string | null;
   imageStatus: QuakeImageStatus;
   alertState: AlertState;
+  /** Whether the configured role has been pinged for this event. */
+  mentioned: boolean;
   updatedAt: number;
 }
 

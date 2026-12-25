@@ -1,6 +1,7 @@
 import type { Client, Guild } from "discord.js";
 import type pino from "pino";
 import { GuildSettingsRepository } from "../storage/repositories.js";
+import { getTexts } from "../ui/texts/index.js";
 import { checkChannelAccess } from "./channel-access.js";
 
 /** Tells a server once when its notifications cannot be delivered. */
@@ -23,10 +24,9 @@ export class DeliveryFailureReporter {
         return;
       }
 
-      const isTold = await this.tell(
-        guild,
-        `「${guild.name}」に地震や津波の情報を送れませんでした。\n${access.reason}\n\n直したら、サーバーで \`/quake settings\` を開き、「テスト送信」で確認してください。`
-      );
+      const texts = getTexts((await this.settings.load(guildId)).language);
+      const reason = texts.describeChannelProblem(access.problem);
+      const isTold = await this.tell(guild, texts.replies.deliveryFailed(guild.name, reason));
       this.logger.warn({ guildId, channelId, isTold }, "Notifications cannot be delivered");
     } catch (error) {
       this.logger.error({ err: error, guildId }, "Failed to report a delivery failure");

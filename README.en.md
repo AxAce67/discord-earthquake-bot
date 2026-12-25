@@ -2,7 +2,7 @@
 
 [日本語](README.md) | English
 
-A Discord bot for earthquake alerts in Japan. It posts one message per earthquake and keeps updating it as new information arrives. Bot messages and commands are in Japanese.
+A Discord bot for earthquake alerts in Japan. It posts one message per earthquake and keeps updating it as new information arrives. Messages are in Japanese by default; switch to English under "Mentions & language" ("メンション・言語") in `/quake settings`.
 
 > [!WARNING]
 > This is an unofficial bot. Information may be delayed, wrong or missing. Always check official sources such as the Japan Meteorological Agency (JMA) before making safety decisions.
@@ -14,6 +14,8 @@ A Discord bot for earthquake alerts in Japan. It posts one message per earthquak
 - Updates the same message from the first intensity report to the final details
 - Also replies to the message for warnings and cancellations, because edits do not trigger notifications
 - Announces tsunami warnings and advisories, along with changes and cancellations
+- Mentions a role of your choice for strong earthquakes and tsunami warnings
+- Displays messages in Japanese or English
 - Can notify only when the prefectures you choose are affected
 - Recovers information missed while disconnected, and keeps reporting earthquakes from JMA data if P2PQuake goes down
 - Shows the intensity in each prefecture and the intensity map from Yahoo! JAPAN Weather & Disaster
@@ -39,6 +41,12 @@ Choose prefectures in `/quake settings` to receive only information that affects
 - Early warnings, tsunami alerts and shaking alerts are sent when their areas include a chosen prefecture.
 - Once a message is posted, it keeps being updated even if later reports no longer match.
 
+### Mentions
+
+Choose a role and an intensity under "Mentions & language" in `/quake settings`. The role is mentioned once when that intensity is reached. Early warnings count as intensity 5 Lower or above. For tsunamis, the role is mentioned for Tsunami Warnings and Major Tsunami Warnings.
+
+Turn on "Allow anyone to @mention this role" in the role settings. The settings panel shows a warning if it is off.
+
 ### Tsunami
 
 Tsunami warnings and advisories are posted separately from earthquakes. The same message is updated from issue to cancellation, with a reply when the level is raised or the alert is lifted. The minimum intensity setting does not affect them.
@@ -63,7 +71,7 @@ Invite the bot with the `bot` and `applications.commands` scopes and these permi
 | Command | Description | Required permission |
 |---|---|---|
 | `/quake setup` | Send alerts to the current channel | Manage Server |
-| `/quake settings` | Set the channel, minimum intensity, regions, shaking alerts and tsunami alerts | Manage Server |
+| `/quake settings` | Set the channel, minimum intensity, regions, shaking and tsunami alerts, mentions and language | Manage Server |
 | `/quake disable` | Turn alerts off | Manage Server |
 | `/quake test` | Send a test alert | Manage Server |
 | `/quake status` | Show the current settings | None |
@@ -97,11 +105,12 @@ npm start       # Run the compiled bot
 | `src/domain` | Matching earthquakes, deciding their stage and interpreting tsunami data |
 | `src/services` | Receiving, merging and notifying |
 | `src/storage` | SQLite persistence |
-| `src/ui` | Discord message formatting |
+| `src/ui` | Discord message formatting (texts are in `src/ui/texts`) |
 | `src/commands`, `src/interactions` | Slash commands |
 
 ## Data sources
 
 - [Japan Meteorological Agency](https://www.jma.go.jp/bosai/map.html#contents=earthquake_map) (earthquake data, reformatted for display)
 - [P2PQuake](https://www.p2pquake.net/) (earthquake, tsunami and early warning information is based on JMA announcements)
+- [JMA multilingual dictionary](https://www.data.jma.go.jp/developer/multilingual.html) (English place names and safety advice, partly adapted)
 - [Yahoo! JAPAN Weather & Disaster](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/) (intensity maps)

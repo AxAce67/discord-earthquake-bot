@@ -4,13 +4,15 @@ import {
   ButtonStyle,
   ChannelSelectMenuBuilder,
   EmbedBuilder,
+  RoleSelectMenuBuilder,
   StringSelectMenuBuilder,
   type MessageActionRowComponentBuilder
 } from "discord.js";
 import { PREFECTURES } from "../domain/prefectures.js";
-import { NOTIFICATION_CHANNEL_TYPES } from "../services/channel-access.js";
-import type { GuildQuakeSettings } from "../types/quake.js";
-import { NEUTRAL_COLOR, formatScaleLabel } from "./format.js";
+import { NOTIFICATION_CHANNEL_TYPES, type SettingsProblems } from "../services/channel-access.js";
+import type { GuildQuakeSettings, Language } from "../types/quake.js";
+import { NEUTRAL_COLOR, formatScale } from "./format.js";
+import { LANGUAGE_NAMES, getTexts, type Texts } from "./texts/index.js";
 
 export const PANEL_IDS = {
   channel: "quake-settings:channel",
@@ -20,106 +22,179 @@ export const PANEL_IDS = {
   shaking: "quake-settings:shaking",
   tsunami: "quake-settings:tsunami",
   enabled: "quake-settings:enabled",
-  test: "quake-settings:test"
+  test: "quake-settings:test",
+  more: "quake-settings:more",
+  back: "quake-settings:back",
+  mentionRole: "quake-settings:mention-role",
+  mentionThreshold: "quake-settings:mention-threshold",
+  language: "quake-settings:language"
 } as const;
+
+export const SECOND_PAGE_IDS: readonly string[] = [
+  PANEL_IDS.more,
+  PANEL_IDS.mentionRole,
+  PANEL_IDS.mentionThreshold,
+  PANEL_IDS.language
+];
 
 // A select menu holds at most 25 options.
 export const EAST_PREFECTURES = PREFECTURES.slice(0, 24);
 export const WEST_PREFECTURES = PREFECTURES.slice(24);
 
-export const THRESHOLDS = [0, 20, 30, 40, 45, 50, 55, 60, 70] as const;
+export const THRESHOLDS: readonly number[] = [0, 20, 30, 40, 45, 50, 55, 60, 70];
+export const MENTION_THRESHOLDS: readonly number[] = THRESHOLDS.filter((value) => value >= 30);
 
-function formatThreshold(threshold: number): string {
-  return threshold === 0 ? "すべての地震" : threshold === 70 ? "震度7だけ" : `${formatScaleLabel(threshold)}以上`;
+const NO_PROBLEMS: SettingsProblems = { channel: null, mention: null };
+
+function formatThreshold(texts: Texts, threshold: number): string {
+  const { allQuakes, onlySeven, orAbove } = texts.settings;
+  return threshold === 0 ? allQuakes : threshold === 70 ? onlySeven : orAbove(formatScale(texts, threshold));
 }
 
-function buildRegionSelect(customId: string, options: readonly string[], selected: string[]) {
+function row(...components: MessageActionRowComponentBuilder[]) {
+  return new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(components);
+}
+
+function buildThresholdSelect(
+  customId: string,
+  thresholds: readonly number[],
+  selected: number,
+  label: (threshold: number) => string
+) {
+  return new StringSelectMenuBuilder().setCustomId(customId).addOptions(
+    thresholds.map((value) => ({ label: label(value), value: String(value), default: value === selected }))
+  );
+}
+
+function buildRegionSelect(texts: Texts, customId: string, options: readonly string[], selected: string[]) {
+  const labels = options.map(texts.place);
   return new StringSelectMenuBuilder()
     .setCustomId(customId)
-    .setPlaceholder(`地域を絞り込む（${options[0]}〜${options.at(-1)}）`)
+    .setPlaceholder(texts.settings.regionPlaceholder(labels[0] ?? "", labels.at(-1) ?? ""))
     .setMinValues(0)
     .setMaxValues(options.length)
-    .addOptions(options.map((name) => ({ label: name, value: name, default: selected.includes(name) })));
+    .addOptions(
+      options.map((value) => ({ label: texts.place(value), value, default: selected.includes(value) }))
+    );
 }
 
-export function buildSettingsEmbed(settings: GuildQuakeSettings, problem: string | null = null): EmbedBuilder {
-  const { enabled, channelId, regions, notifyShaking, notifyTsunami } = settings;
-  const summary = !channelId
-    ? "まず、通知先のチャンネルを選んでください。"
-    : enabled
-      ? `<#${channelId}> に通知しています。`
-      : `通知は止まっています（通知先: <#${channelId}>）。`;
+export function buildSettingsEmbed(settings: GuildQuakeSettings, problems = NO_PROBLEMS): EmbedBuilder {
+  const { enabled, channelId, regions, mentionRoleId } = settings;
+  const texts = getTexts(settings.language);
+  const { settings: labels } = texts;
+
+  const channel = `<#${channelId}>`;
+  const summary = !channelId ? labels.chooseChannel : enabled ? labels.active(channel) : labels.paused(channel);
+  const role = `<@&${mentionRoleId}>`;
+  const warnings = [
+    problems.channel && `⚠️ **${labels.broken}**\n${texts.describeChannelProblem(problems.channel)}`,
+    problems.mention && `⚠️ **${labels.mentionBroken}**\n${texts.describeMentionProblem(problems.mention, role)}`
+  ].filter((text) => text !== null);
 
   return new EmbedBuilder()
-    .setTitle("地震通知の設定")
-    .setColor(problem ? 0xf08c00 : enabled ? 0x2b8a3e : NEUTRAL_COLOR)
-    .setDescription(problem ? `⚠️ **このままでは通知が届きません**\n${problem}` : summary)
+    .setTitle(labels.title)
+    .setColor(warnings.length > 0 ? 0xf08c00 : enabled ? 0x2b8a3e : NEUTRAL_COLOR)
+    .setDescription([...(problems.channel ? [] : [summary]), ...warnings].join("\n"))
     .addFields(
-      { name: "通知する震度", value: formatThreshold(settings.thresholdIntensity), inline: true },
-      { name: "揺れの検知", value: notifyShaking ? "オン" : "オフ", inline: true },
-      { name: "津波", value: notifyTsunami ? "オン" : "オフ", inline: true },
+      { name: labels.threshold, value: formatThreshold(texts, settings.thresholdIntensity), inline: true },
+      { name: labels.shaking, value: settings.notifyShaking ? labels.on : labels.off, inline: true },
+      { name: labels.tsunami, value: settings.notifyTsunami ? labels.on : labels.off, inline: true },
       {
-        name: "対象の地域",
-        value:
-          regions.length > 0 ? `${regions.join("、")}\n「通知する震度」は、この地域の震度で判定します。` : "全国"
+        name: labels.regions,
+        value: regions.length > 0 ? `${texts.list(regions.map(texts.place))}\n${labels.regionNote}` : labels.allRegions
+      },
+      {
+        name: labels.mention,
+        value: mentionRoleId
+          ? labels.mentionSummary(role, formatThreshold(texts, settings.mentionThreshold))
+          : labels.noMention
       }
     )
-    .setFooter({
-      text: "揺れの検知は気象庁の発表前に届く未確認の情報で、震度の設定に関係なく届きます。緊急地震速報（警報）は震度5弱以上として扱います。"
-    });
+    .setFooter({ text: labels.footer });
 }
 
-export function buildSettingsPanel(settings: GuildQuakeSettings, problem: string | null = null) {
+export function buildSettingsPanel(settings: GuildQuakeSettings, problems = NO_PROBLEMS) {
+  const texts = getTexts(settings.language);
+  const { settings: labels } = texts;
+
   const channel = new ChannelSelectMenuBuilder()
     .setCustomId(PANEL_IDS.channel)
-    .setPlaceholder("通知先のチャンネルを選ぶ")
+    .setPlaceholder(labels.channelPlaceholder)
     .setChannelTypes(...NOTIFICATION_CHANNEL_TYPES);
-  if (settings.channelId && !problem) {
+  if (settings.channelId && !problems.channel) {
     channel.setDefaultChannels(settings.channelId);
   }
 
-  const threshold = new StringSelectMenuBuilder().setCustomId(PANEL_IDS.threshold).addOptions(
-    THRESHOLDS.map((value) => ({
-      label: `${formatThreshold(value)}を通知`,
-      value: String(value),
-      default: value === settings.thresholdIntensity
+  const buildToggle = (customId: string, label: string, isOn: boolean) =>
+    new ButtonBuilder()
+      .setCustomId(customId)
+      .setLabel(`${label}: ${isOn ? labels.on : labels.off}`)
+      .setStyle(isOn ? ButtonStyle.Success : ButtonStyle.Secondary);
+  const canSend = settings.channelId !== null;
+
+  return {
+    embeds: [buildSettingsEmbed(settings, problems)],
+    components: [
+      row(channel),
+      row(
+        buildThresholdSelect(PANEL_IDS.threshold, THRESHOLDS, settings.thresholdIntensity, (value) =>
+          labels.notifyOption(formatThreshold(texts, value))
+        )
+      ),
+      row(buildRegionSelect(texts, PANEL_IDS.regionsEast, EAST_PREFECTURES, settings.regions)),
+      row(buildRegionSelect(texts, PANEL_IDS.regionsWest, WEST_PREFECTURES, settings.regions)),
+      row(
+        buildToggle(PANEL_IDS.shaking, labels.shaking, settings.notifyShaking),
+        buildToggle(PANEL_IDS.tsunami, labels.tsunami, settings.notifyTsunami),
+        new ButtonBuilder().setCustomId(PANEL_IDS.more).setLabel(labels.more).setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId(PANEL_IDS.test)
+          .setLabel(labels.test)
+          .setStyle(ButtonStyle.Primary)
+          .setDisabled(!canSend),
+        new ButtonBuilder()
+          .setCustomId(PANEL_IDS.enabled)
+          .setLabel(settings.enabled ? labels.stop : labels.start)
+          .setStyle(settings.enabled ? ButtonStyle.Danger : ButtonStyle.Success)
+          .setDisabled(!settings.enabled && !canSend)
+      )
+    ]
+  };
+}
+
+export function buildSecondPage(settings: GuildQuakeSettings, problems = NO_PROBLEMS) {
+  const texts = getTexts(settings.language);
+  const { settings: labels } = texts;
+
+  const role = new RoleSelectMenuBuilder()
+    .setCustomId(PANEL_IDS.mentionRole)
+    .setPlaceholder(labels.mentionPlaceholder)
+    .setMinValues(0)
+    .setMaxValues(1);
+  if (settings.mentionRoleId && problems.mention !== "missing") {
+    role.setDefaultRoles(settings.mentionRoleId);
+  }
+
+  const languages = new StringSelectMenuBuilder().setCustomId(PANEL_IDS.language).addOptions(
+    (Object.keys(LANGUAGE_NAMES) as Language[]).map((value) => ({
+      // Both words, so that it can be found in either language.
+      label: `言語 / Language: ${LANGUAGE_NAMES[value]}`,
+      value,
+      default: value === settings.language
     }))
   );
 
-  const canSend = settings.channelId !== null;
-  const buttons = [
-    new ButtonBuilder()
-      .setCustomId(PANEL_IDS.shaking)
-      .setLabel(`揺れの検知: ${settings.notifyShaking ? "オン" : "オフ"}`)
-      .setStyle(settings.notifyShaking ? ButtonStyle.Success : ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(PANEL_IDS.tsunami)
-      .setLabel(`津波: ${settings.notifyTsunami ? "オン" : "オフ"}`)
-      .setStyle(settings.notifyTsunami ? ButtonStyle.Success : ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(PANEL_IDS.test)
-      .setLabel("テスト送信")
-      .setStyle(ButtonStyle.Primary)
-      .setDisabled(!canSend),
-    new ButtonBuilder()
-      .setCustomId(PANEL_IDS.enabled)
-      .setLabel(settings.enabled ? "通知を止める" : "通知を始める")
-      .setStyle(settings.enabled ? ButtonStyle.Danger : ButtonStyle.Success)
-      .setDisabled(!settings.enabled && !canSend)
-  ];
-
   return {
-    embeds: [buildSettingsEmbed(settings, problem)],
+    embeds: [buildSettingsEmbed(settings, problems).setFooter({ text: labels.mentionNote })],
     components: [
-      new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(channel),
-      new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(threshold),
-      new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
-        buildRegionSelect(PANEL_IDS.regionsEast, EAST_PREFECTURES, settings.regions)
+      row(role),
+      row(
+        buildThresholdSelect(PANEL_IDS.mentionThreshold, MENTION_THRESHOLDS, settings.mentionThreshold, (value) =>
+          labels.mentionOption(formatThreshold(texts, value))
+        )
       ),
-      new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
-        buildRegionSelect(PANEL_IDS.regionsWest, WEST_PREFECTURES, settings.regions)
-      ),
-      new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(buttons)
+      row(languages),
+      row(new ButtonBuilder().setCustomId(PANEL_IDS.back).setLabel(labels.back).setStyle(ButtonStyle.Secondary))
     ]
   };
 }

@@ -2,15 +2,21 @@ import { createHash } from "node:crypto";
 import { isAreaInRegions } from "../domain/prefectures.js";
 import { getIntensityIn, hasActiveWarning } from "../domain/quake-event.js";
 import { getGradeRank, getHighestGrade } from "../domain/tsunami.js";
-import type { AlertState, GuildQuakeSettings, QuakeEvent } from "../types/quake.js";
+import type { AlertState, GuildQuakeSettings, Language, QuakeEvent } from "../types/quake.js";
 import type { TsunamiEvent } from "../types/tsunami.js";
 import type { NoticeMessage } from "../ui/format.js";
-import { buildQuakeMessage } from "../ui/quake-message.js";
-import { TSUNAMI_ADVICE, TSUNAMI_LABELS, buildTsunamiMessage } from "../ui/tsunami-message.js";
+import { buildQuakeMessage, formatQuakeTitle } from "../ui/quake-message.js";
+import { getTexts } from "../ui/texts/index.js";
+import { buildTsunamiMessage } from "../ui/tsunami-message.js";
 
 export interface Alert {
   state: AlertState;
   message: string;
+}
+
+export interface NoticeView {
+  message: NoticeMessage;
+  fingerprint: string;
 }
 
 /** A message that is posted once per guild and then kept up to date. */
@@ -21,12 +27,13 @@ export interface Notice {
   isUrgent: boolean;
   /** False once there is nothing left to tell guilds that never received it. */
   canStart: boolean;
-  message: NoticeMessage;
-  fingerprint: string;
+  view(language: Language): NoticeView;
   isWanted(settings: GuildQuakeSettings): boolean;
   /** Edits do not ping anyone, so important changes also need a reply. */
   nextAlert(current: AlertState, settings: GuildQuakeSettings): Alert | null;
   settledState(current: AlertState, settings: GuildQuakeSettings): AlertState;
+  /** Text for pinging the configured role, or null while the event is too weak for it. */
+  mentionText(settings: GuildQuakeSettings): string | null;
 }
 
 /** Ignores the timestamp, which changes on every update. */
@@ -35,9 +42,21 @@ function fingerprint({ content, embeds: [embed] }: NoticeMessage): string {
   return createHash("sha256").update(JSON.stringify([content, visible])).digest("hex");
 }
 
+function createView(build: (language: Language) => NoticeMessage): Notice["view"] {
+  const views = new Map<Language, NoticeView>();
+  return (language) => {
+    let view = views.get(language);
+    if (!view) {
+      const message = build(language);
+      view = { message, fingerprint: fingerprint(message) };
+      views.set(language, view);
+    }
+    return view;
+  };
+}
+
 export function createQuakeNotice(event: QuakeEvent): Notice {
   const isWarned = hasActiveWarning(event);
-  const message = buildQuakeMessage(event);
 
   return {
     id: event.id,
@@ -45,8 +64,7 @@ export function createQuakeNotice(event: QuakeEvent): Notice {
     sourceUrl: event.sourceUrl,
     isUrgent: event.status === "warning",
     canStart: event.status !== "withdrawn" && event.status !== "cancelled",
-    message,
-    fingerprint: fingerprint(message),
+    view: createView((language) => buildQuakeMessage(event, language)),
     // Shaking is reported before any intensity is known, so the threshold cannot apply to it.
     isWanted: ({ notifyShaking, regions, thresholdIntensity }) => {
       if (event.status === "suspected") {
@@ -55,28 +73,37 @@ export function createQuakeNotice(event: QuakeEvent): Notice {
       const intensity = getIntensityIn(event, regions);
       return intensity >= thresholdIntensity && (regions.length === 0 || intensity > 0);
     },
-    nextAlert: (current) => {
+    nextAlert: (current, { language }) => {
+      const texts = getTexts(language);
       if (isWarned && current === "none") {
-        return {
-          state: "warning",
-          message: "⚠️ **緊急地震速報（警報）が発表されました。強い揺れに警戒してください。**"
-        };
+        return { state: "warning", message: texts.warning.alert };
       }
       return event.eew?.cancelled && current === "warning"
-        ? { state: "cancelled", message: "緊急地震速報（警報）は取り消されました。" }
+        ? { state: "cancelled", message: texts.warningCancelled.alert }
         : null;
     },
-    settledState: (current) => (isWarned ? "warning" : current)
+    settledState: (current) => (isWarned ? "warning" : current),
+    mentionText: ({ regions, mentionThreshold, language }) => {
+      if (getIntensityIn(event, regions) < mentionThreshold) {
+        return null;
+      }
+      const texts = getTexts(language);
+      return event.status === "warning" ? texts.warning.alert : `**${formatQuakeTitle(texts, event)}**`;
+    }
   };
 }
 
 export function createTsunamiNotice(tsunami: TsunamiEvent): Notice {
-  const message = buildTsunamiMessage(tsunami);
   const areasFor = ({ regions }: GuildQuakeSettings) =>
     tsunami.areas.filter(({ name }) => isAreaInRegions(name, regions));
   const settledState = (settings: GuildQuakeSettings): AlertState => {
     const highest = getHighestGrade(areasFor(settings));
     return tsunami.cancelled ? "cancelled" : highest === "unknown" ? "none" : highest;
+  };
+  const describeRaise = (settings: GuildQuakeSettings): string => {
+    const highest = getHighestGrade(areasFor(settings));
+    const { raised, grades, advice } = getTexts(settings.language).tsunami;
+    return raised(grades[highest], advice[highest]);
   };
 
   return {
@@ -85,24 +112,23 @@ export function createTsunamiNotice(tsunami: TsunamiEvent): Notice {
     sourceUrl: null,
     isUrgent: !tsunami.cancelled,
     canStart: !tsunami.cancelled,
-    message,
-    fingerprint: fingerprint(message),
+    view: createView((language) => buildTsunamiMessage(tsunami, language)),
     isWanted: (settings) => settings.notifyTsunami && areasFor(settings).length > 0,
     nextAlert: (current, settings) => {
       if (tsunami.cancelled) {
         return current === "cancelled"
           ? null
-          : { state: "cancelled", message: "津波の警報・注意報は解除されました。" };
+          : { state: "cancelled", message: getTexts(settings.language).tsunami.lifted.alert };
       }
-      const highest = getHighestGrade(areasFor(settings));
       const currentRank = current === "none" || current === "cancelled" ? 0 : getGradeRank(current);
-      return getGradeRank(highest) > currentRank
-        ? {
-            state: settledState(settings),
-            message: `⚠️ **${TSUNAMI_LABELS[highest]}が発表されました。${TSUNAMI_ADVICE[highest]}**`
-          }
+      return getGradeRank(getHighestGrade(areasFor(settings))) > currentRank
+        ? { state: settledState(settings), message: describeRaise(settings) }
         : null;
     },
-    settledState: (_current, settings) => settledState(settings)
+    settledState: (_current, settings) => settledState(settings),
+    mentionText: (settings) => {
+      const isSerious = getGradeRank(getHighestGrade(areasFor(settings))) >= getGradeRank("warning");
+      return isSerious && !tsunami.cancelled ? describeRaise(settings) : null;
+    }
   };
 }

@@ -4,17 +4,24 @@ import {
   type ChatInputCommandInteraction,
   type MessageComponentInteraction
 } from "discord.js";
-import { checkChannelAccess, findChannelProblem } from "../services/channel-access.js";
+import { PREFECTURES } from "../domain/prefectures.js";
+import { checkChannelAccess, findProblems } from "../services/channel-access.js";
 import { QuakeConfigService, type GuildSettingsChanges } from "../services/quake-config-service.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
-import { PREFECTURES } from "../domain/prefectures.js";
+import type { GuildQuakeSettings, Language } from "../types/quake.js";
 import {
   EAST_PREFECTURES,
+  MENTION_THRESHOLDS,
   PANEL_IDS,
+  SECOND_PAGE_IDS,
   THRESHOLDS,
   WEST_PREFECTURES,
+  buildSecondPage,
   buildSettingsPanel
 } from "../ui/settings-panel.js";
+import { LANGUAGE_NAMES, getTexts } from "../ui/texts/index.js";
+
+type PanelInteraction = MessageComponentInteraction<"cached">;
 
 export class SettingsPanelHandler {
   constructor(
@@ -24,8 +31,8 @@ export class SettingsPanelHandler {
 
   async open(interaction: ChatInputCommandInteraction<"cached">): Promise<void> {
     const settings = await this.configService.get(interaction.guildId);
-    const problem = await findChannelProblem(interaction.guild, settings.channelId);
-    await interaction.reply({ ...buildSettingsPanel(settings, problem), flags: MessageFlags.Ephemeral });
+    const problems = await findProblems(interaction.guild, settings);
+    await interaction.reply({ ...buildSettingsPanel(settings, problems), flags: MessageFlags.Ephemeral });
   }
 
   async handle(interaction: MessageComponentInteraction): Promise<boolean> {
@@ -33,91 +40,112 @@ export class SettingsPanelHandler {
       return false;
     }
 
+    const current = await this.configService.get(interaction.guildId);
+    const { replies } = getTexts(current.language);
     // The panel stays usable after its owner loses the permission.
     if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
-      await this.explain(interaction, "設定の変更には「サーバー管理」権限が必要です。");
+      await this.explain(interaction, replies.needsManager);
       return true;
     }
 
     await interaction.deferUpdate();
     if (interaction.customId === PANEL_IDS.test) {
-      await this.sendTest(interaction);
+      await this.sendTest(interaction, current);
       return true;
     }
 
-    const result = await this.resolveChanges(interaction);
+    const result = await this.resolveChanges(interaction, current);
+    let settings = current;
     if (typeof result === "string") {
       await this.explain(interaction, result);
+    } else if (Object.keys(result).length > 0) {
+      settings = await this.configService.update(interaction.guildId, result);
     }
-    const settings =
-      typeof result === "string"
-        ? await this.configService.get(interaction.guildId)
-        : await this.configService.update(interaction.guildId, result);
-    const problem = await findChannelProblem(interaction.guild, settings.channelId);
-    await interaction.editReply(buildSettingsPanel(settings, problem));
+
+    const problems = await findProblems(interaction.guild, settings);
+    const buildPage = SECOND_PAGE_IDS.includes(interaction.customId) ? buildSecondPage : buildSettingsPanel;
+    await interaction.editReply(buildPage(settings, problems));
     return true;
   }
 
   /** Returns a message for the user when the change cannot be applied. */
   private async resolveChanges(
-    interaction: MessageComponentInteraction<"cached">
+    interaction: PanelInteraction,
+    current: GuildQuakeSettings
   ): Promise<GuildSettingsChanges | string> {
-    const current = await this.configService.get(interaction.guildId);
+    const values: readonly string[] = interaction.isAnySelectMenu() ? interaction.values : [];
+    const [value] = values;
 
-    if (interaction.isChannelSelectMenu()) {
-      const channelId = interaction.values[0];
-      if (!channelId) {
-        return {};
+    switch (interaction.customId) {
+      case PANEL_IDS.channel: {
+        if (!value) {
+          return {};
+        }
+        // Choosing the first channel also starts notifications; later changes keep them as they are.
+        const enabled = current.enabled || current.channelId === null;
+        return this.withAccess(interaction, current, value, { channelId: value, enabled });
       }
-      const access = await checkChannelAccess(interaction.guild, channelId);
-      // Choosing the first channel also starts notifications; later changes keep them as they are.
-      return access.ok ? { channelId, enabled: current.enabled || current.channelId === null } : access.reason;
+      case PANEL_IDS.threshold:
+        return THRESHOLDS.includes(Number(value)) ? { thresholdIntensity: Number(value) } : {};
+      case PANEL_IDS.regionsEast:
+      case PANEL_IDS.regionsWest: {
+        // Each menu covers half of the country, so keep what the other one selected.
+        const covered = interaction.customId === PANEL_IDS.regionsEast ? EAST_PREFECTURES : WEST_PREFECTURES;
+        return {
+          regions: PREFECTURES.filter((name) => (covered.includes(name) ? values : current.regions).includes(name))
+        };
+      }
+      case PANEL_IDS.shaking:
+        return { notifyShaking: !current.notifyShaking };
+      case PANEL_IDS.tsunami:
+        return { notifyTsunami: !current.notifyTsunami };
+      case PANEL_IDS.mentionRole:
+        // The ID of @everyone equals the server ID.
+        return { mentionRoleId: value && value !== interaction.guildId ? value : null };
+      case PANEL_IDS.mentionThreshold:
+        return MENTION_THRESHOLDS.includes(Number(value)) ? { mentionThreshold: Number(value) } : {};
+      case PANEL_IDS.language:
+        return value && Object.hasOwn(LANGUAGE_NAMES, value) ? { language: value as Language } : {};
+      case PANEL_IDS.enabled:
+        if (current.enabled) {
+          return { enabled: false };
+        }
+        return current.channelId
+          ? this.withAccess(interaction, current, current.channelId, { enabled: true })
+          : getTexts(current.language).replies.chooseChannelFirst;
+      default:
+        return {};
     }
-
-    if (interaction.customId === PANEL_IDS.regionsEast || interaction.customId === PANEL_IDS.regionsWest) {
-      // Each menu covers half of the country, so keep what the other one selected.
-      const covered = interaction.customId === PANEL_IDS.regionsEast ? EAST_PREFECTURES : WEST_PREFECTURES;
-      const selected = interaction.isStringSelectMenu() ? interaction.values : [];
-      const regions = PREFECTURES.filter((name) =>
-        (covered.includes(name) ? selected : current.regions).includes(name)
-      );
-      return { regions };
-    }
-
-    if (interaction.isStringSelectMenu()) {
-      const threshold = Number(interaction.values[0]);
-      return (THRESHOLDS as readonly number[]).includes(threshold) ? { thresholdIntensity: threshold } : {};
-    }
-
-    if (interaction.customId === PANEL_IDS.shaking) {
-      return { notifyShaking: !current.notifyShaking };
-    }
-    if (interaction.customId === PANEL_IDS.tsunami) {
-      return { notifyTsunami: !current.notifyTsunami };
-    }
-
-    if (current.enabled) {
-      return { enabled: false };
-    }
-    if (!current.channelId) {
-      return "先に通知先のチャンネルを選んでください。";
-    }
-    const access = await checkChannelAccess(interaction.guild, current.channelId);
-    return access.ok ? { enabled: true } : access.reason;
   }
 
-  private async sendTest(interaction: MessageComponentInteraction<"cached">): Promise<void> {
-    const { channelId } = await this.configService.get(interaction.guildId);
+  private async withAccess(
+    interaction: PanelInteraction,
+    { language }: GuildQuakeSettings,
+    channelId: string,
+    changes: GuildSettingsChanges
+  ): Promise<GuildSettingsChanges | string> {
+    const access = await checkChannelAccess(interaction.guild, channelId);
+    return access.ok ? changes : getTexts(language).describeChannelProblem(access.problem);
+  }
+
+  private async sendTest(
+    interaction: PanelInteraction,
+    { channelId, language }: GuildQuakeSettings
+  ): Promise<void> {
+    const texts = getTexts(language);
     if (!channelId) {
-      await this.explain(interaction, "先に通知先のチャンネルを選んでください。");
+      await this.explain(interaction, texts.replies.chooseChannelFirst);
       return;
     }
 
     const access = await checkChannelAccess(interaction.guild, channelId);
     if (access.ok) {
-      await this.notificationService.sendTestNotification(access.channel);
+      await this.notificationService.sendTestNotification(access.channel, language);
     }
-    await this.explain(interaction, access.ok ? `<#${channelId}> にテスト通知を送信しました。` : access.reason);
+    await this.explain(
+      interaction,
+      access.ok ? texts.replies.testSent(`<#${channelId}>`) : texts.describeChannelProblem(access.problem)
+    );
   }
 
   private async explain(interaction: MessageComponentInteraction, content: string): Promise<void> {

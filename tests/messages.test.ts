@@ -2,17 +2,22 @@ import { describe, expect, it } from "vitest";
 import { buildHelpEmbed } from "../src/ui/help-embed.js";
 import { buildQuakeMessage, buildTestMessage } from "../src/ui/quake-message.js";
 import { buildTsunamiMessage } from "../src/ui/tsunami-message.js";
-import { quakeEvent } from "./fixtures.js";
+import { getTexts } from "../src/ui/texts/index.js";
+import { parseTsunamiAreas } from "../src/domain/tsunami.js";
+import { createDefaultGuildQuakeSettings } from "../src/domain/quake-event.js";
+import { PREFECTURES } from "../src/domain/prefectures.js";
+import { buildSecondPage, buildSettingsPanel } from "../src/ui/settings-panel.js";
+import { quakeEvent, tsunami } from "./fixtures.js";
 
 describe("buildTsunamiMessage", () => {
   it("fits every forecast area within Discord's limits", () => {
     const areas = Array.from({ length: 66 }, (_, index) => ({
       name: `津波予報区の長い名前その${index}`,
       grade: "major" as const,
-      arrival: "ただちに津波来襲と予測",
+      arrival: { time: null, condition: "immediate" as const },
       height: "１０ｍ超"
     }));
-    const message = buildTsunamiMessage({ id: "t", issuedAt: 1, cancelled: false, areas, updatedAt: 1 });
+    const message = buildTsunamiMessage({ id: "t", issuedAt: 1, cancelled: false, areas, updatedAt: 1 }, "ja");
     const embed = message.embeds[0].toJSON();
     const field = embed.fields?.find(({ name }) => name.startsWith("大津波警報"));
     const shown = field!.value.split("\n").length - 1;
@@ -23,7 +28,7 @@ describe("buildTsunamiMessage", () => {
 
 describe("buildQuakeMessage", () => {
   const summarize = (overrides: Parameters<typeof quakeEvent>[0]) => {
-    const { content, embeds } = buildQuakeMessage(quakeEvent(overrides));
+    const { content, embeds } = buildQuakeMessage(quakeEvent(overrides), "ja");
     return { content, embed: embeds[0].toJSON() };
   };
 
@@ -56,9 +61,66 @@ describe("buildQuakeMessage", () => {
   });
 
   it("marks test messages clearly and builds valid embeds", () => {
-    const { content, embeds } = buildTestMessage();
+    const { content, embeds } = buildTestMessage("ja");
     expect(content).toContain("実際の地震ではありません");
     expect(embeds[0].toJSON().title).toContain("【テスト】");
-    expect(() => buildHelpEmbed().toJSON()).not.toThrow();
+    expect(() => buildHelpEmbed(getTexts("ja")).toJSON()).not.toThrow();
+  });
+});
+
+describe("English display", () => {
+  const JAPANESE = /[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/;
+
+  it("leaves no Japanese in quake, warning and tsunami messages", () => {
+    const quake = quakeEvent({
+      hypocenterName: "神奈川県東部",
+      issueType: "DetailScale",
+      status: "final",
+      tsunamiStatus: "None",
+      intensities: Object.fromEntries(PREFECTURES.map((name) => [name, 30]))
+    });
+    const eew = {
+      eventId: "1",
+      serial: 2,
+      issuedAt: 1,
+      cancelled: false,
+      hypocenterName: "北海道東方沖",
+      latitude: null,
+      longitude: null,
+      areas: [{ pref: "北海道道東", name: "根室地方南部" }]
+    };
+    const wave = { id: "t", issuedAt: 1, cancelled: false, areas: parseTsunamiAreas(tsunami(5, "Warning")), updatedAt: 1 };
+    const messages = [
+      buildQuakeMessage(quake, "en"),
+      buildQuakeMessage(quakeEvent({ status: "warning", eew }), "en"),
+      buildQuakeMessage(quakeEvent({ status: "suspected", feltAreas: ["東京"] }), "en"),
+      buildTsunamiMessage(wave, "en"),
+      buildTsunamiMessage({ ...wave, cancelled: true }, "en"),
+      buildTestMessage("en")
+    ];
+    for (const { content, embeds } of messages) {
+      expect(JSON.stringify([content, embeds[0].toJSON()])).not.toMatch(JAPANESE);
+    }
+    expect(messages[0]?.content).toContain("Eastern Kanagawa Prefecture | Max intensity 3 | No tsunami risk");
+    expect(JSON.stringify(messages[3]?.embeds[0].toJSON())).toContain("3 m · Dec 25, 8:40");
+  });
+
+  it("builds valid settings pages in both languages", () => {
+    const settings = {
+      ...createDefaultGuildQuakeSettings("1"),
+      channelId: "123456789012345678",
+      mentionRoleId: "123456789012345679",
+      regions: [...PREFECTURES]
+    };
+    for (const language of ["ja", "en"] as const) {
+      for (const build of [buildSettingsPanel, buildSecondPage]) {
+        const { embeds, components } = build({ ...settings, language });
+        expect(() => [...embeds, ...components].forEach((part) => part.toJSON())).not.toThrow();
+      }
+    }
+    expect(JSON.stringify(buildSettingsPanel({ ...settings, language: "en" }).components.map((part) => {
+      const { components } = part.toJSON();
+      return components.map((item) => ("options" in item ? item.options?.map(({ label }) => label) : "label" in item && item.label));
+    }))).not.toMatch(JAPANESE);
   });
 });

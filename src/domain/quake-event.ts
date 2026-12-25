@@ -16,6 +16,9 @@ export function createDefaultGuildQuakeSettings(guildId: string): GuildQuakeSett
     regions: [],
     notifyShaking: true,
     notifyTsunami: true,
+    mentionRoleId: null,
+    mentionThreshold: WARNING_INTENSITY,
+    language: "ja",
     imageMode: "yahoo_best_effort",
     deliveryFailedAt: null,
     updatedAt: Date.now()

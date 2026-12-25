@@ -28,6 +28,9 @@ describe("repositories", () => {
       regions: ["東京", "沖縄"],
       notifyShaking: false,
       notifyTsunami: false,
+      mentionRoleId: "role",
+      mentionThreshold: 50,
+      language: "en",
       deliveryFailedAt: null,
       imageMode: "yahoo_best_effort",
       updatedAt: Date.now()
@@ -36,6 +39,7 @@ describe("repositories", () => {
     const saved = await settings.load("guild-1");
     expect(saved.channelId).toBe("channel-1");
     expect(saved.enabled).toBe(true);
+    expect(saved).toMatchObject({ mentionRoleId: "role", mentionThreshold: 50, language: "en" });
     expect(saved.regions).toEqual(["東京", "沖縄"]);
     expect(saved.notifyShaking).toBe(false);
     expect(saved.notifyTsunami).toBe(false);
@@ -78,6 +82,7 @@ describe("repositories", () => {
       sourceUrl: "https://example.com/quake/1",
       imageStatus: "pending",
       alertState: "none",
+      mentioned: true,
       updatedAt: Date.now()
     });
 
