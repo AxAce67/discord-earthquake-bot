@@ -1,5 +1,7 @@
 # discord-earthquake-bot
 
+日本語 | [English](README.en.md)
+
 Discord 向けの地震通知 bot です。1 つの地震につき 1 通のメッセージを送り、続報が届くたびに更新します。
 
 > [!WARNING]

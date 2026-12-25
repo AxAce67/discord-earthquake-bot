@@ -1,0 +1,85 @@
+# discord-earthquake-bot
+
+[日本語](README.md) | English
+
+A Discord bot for earthquake alerts in Japan. It posts one message per earthquake and keeps updating it as new information arrives. Bot messages and commands are in Japanese.
+
+> [!WARNING]
+> This is an unofficial bot. Information may be delayed, wrong or missing. Always check official sources such as the Japan Meteorological Agency (JMA) before making safety decisions.
+
+## Features
+
+- Reports detected shaking as "unconfirmed" before JMA publishes anything
+- Announces Earthquake Early Warnings (alerts) and their cancellations
+- Updates the same message from the first intensity report to the final details
+- Also replies to the message for warnings and cancellations, because edits do not trigger notifications
+- Recovers reports missed while disconnected
+- Attaches the intensity map from Yahoo! JAPAN Weather & Disaster
+
+## Notification stages
+
+| Stage | Trigger | What is shown |
+|---|---|---|
+| Shaking detected | Analysis of reports from P2PQuake users | Unconfirmed. Changes to "no announcement" if JMA publishes nothing within 6 minutes |
+| Warning | Earthquake Early Warning (alert) | Areas where strong shaking is expected. Predicted intensity and magnitude are not shown |
+| Earthquake report | JMA announcement | Intensity, hypocenter, magnitude and tsunami status |
+
+Weak earthquakes are often not detected from user reports. In that case, the JMA announcement is the first notification.
+
+## Setup
+
+You need Node.js 24 or later and a bot created in the [Discord Developer Portal](https://discord.com/developers/applications).
+
+```bash
+npm install
+cp .env.example .env        # Set DISCORD_TOKEN and DISCORD_CLIENT_ID
+npm run register:commands   # Register slash commands
+npm run dev
+```
+
+Invite the bot with the `bot` and `applications.commands` scopes and these permissions: View Channels, Send Messages, Embed Links and Read Message History. Then run `/quake setup` in the channel that should receive alerts.
+
+## Commands
+
+| Command | Description | Required permission |
+|---|---|---|
+| `/quake setup` | Send alerts to the current channel | Manage Server |
+| `/quake disable` | Turn alerts off | Manage Server |
+| `/quake test` | Send a test alert | Manage Server |
+| `/quake status` | Show the current settings | None |
+| `/quake latest` | Show the latest 1 to 5 earthquakes | None |
+
+## Configuration
+
+Only `DISCORD_TOKEN` and `DISCORD_CLIENT_ID` are required. See [.env.example](.env.example) for all variables and their defaults.
+
+| Variable | Description |
+|---|---|
+| `DATABASE_URL` | Path to the SQLite file |
+| `LOG_LEVEL` | Log verbosity |
+| `P2PQUAKE_LOG_INCOMING` | Set to `true` to log every incoming message |
+| `YAHOO_IMAGE_RETRY_DELAYS_MS` | When to try fetching the image, in milliseconds after a report arrives |
+| `AUTHORITATIVE_RESOLVE_DELAYS_MS` | When to try fetching missing details, in milliseconds after a report arrives |
+
+## Development
+
+```bash
+npm run lint    # Type check
+npm test        # Run tests
+npm run build   # Compile to dist/
+npm start       # Run the compiled bot
+```
+
+| Directory | Role |
+|---|---|
+| `src/sources` | Fetching from P2PQuake and Yahoo |
+| `src/domain` | Matching earthquakes and deciding their stage |
+| `src/services` | Receiving, merging and notifying |
+| `src/storage` | SQLite persistence |
+| `src/ui` | Discord message formatting |
+| `src/commands`, `src/interactions` | Slash commands |
+
+## Data sources
+
+- [P2PQuake](https://www.p2pquake.net/) (earthquake reports and early warnings are based on JMA announcements)
+- [Yahoo! JAPAN Weather & Disaster](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/) (intensity maps)
