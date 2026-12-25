@@ -38,6 +38,7 @@ function mapSettings(row: Record<string, unknown>): GuildQuakeSettings {
     regions: parseJson<string[]>(row.regions, []),
     notifyShaking: Number(row.notify_shaking) === 1,
     notifyTsunami: Number(row.notify_tsunami) === 1,
+    deliveryFailedAt: toNullableNumber(row.delivery_failed_at),
     imageMode: "yahoo_best_effort",
     updatedAt: Number(row.updated_at)
   };
@@ -92,6 +93,21 @@ function mapNotification(row: Record<string, unknown>): NotificationRecord {
 export class GuildSettingsRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
+  /** Returns false when the failure was already recorded. */
+  async markDeliveryFailed(guildId: string): Promise<boolean> {
+    const row = await this.db.get(
+      `UPDATE guild_quake_settings SET delivery_failed_at = ?
+       WHERE guild_id = ? AND delivery_failed_at IS NULL RETURNING guild_id`,
+      Date.now(),
+      guildId
+    );
+    return !!row;
+  }
+
+  async clearDeliveryFailure(guildId: string): Promise<void> {
+    await this.db.run(`UPDATE guild_quake_settings SET delivery_failed_at = NULL WHERE guild_id = ?`, guildId);
+  }
+
   async load(guildId: string): Promise<GuildQuakeSettings> {
     const row = await this.db.get(
       `SELECT * FROM guild_quake_settings WHERE guild_id = ?`,
@@ -128,6 +144,7 @@ export class GuildSettingsRepository {
         notify_shaking = excluded.notify_shaking,
         notify_tsunami = excluded.notify_tsunami,
         image_mode = excluded.image_mode,
+        delivery_failed_at = NULL,
         updated_at = excluded.updated_at`,
       settings.guildId,
       settings.enabled ? 1 : 0,

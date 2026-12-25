@@ -17,6 +17,7 @@ export function createDefaultGuildQuakeSettings(guildId: string): GuildQuakeSett
     notifyShaking: true,
     notifyTsunami: true,
     imageMode: "yahoo_best_effort",
+    deliveryFailedAt: null,
     updatedAt: Date.now()
   };
 }

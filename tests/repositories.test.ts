@@ -28,6 +28,7 @@ describe("repositories", () => {
       regions: ["東京", "沖縄"],
       notifyShaking: false,
       notifyTsunami: false,
+      deliveryFailedAt: null,
       imageMode: "yahoo_best_effort",
       updatedAt: Date.now()
     });

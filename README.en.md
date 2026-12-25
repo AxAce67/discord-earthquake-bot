@@ -16,7 +16,8 @@ A Discord bot for earthquake alerts in Japan. It posts one message per earthquak
 - Announces tsunami warnings and advisories, along with changes and cancellations
 - Can notify only when the prefectures you choose are affected
 - Recovers information missed while disconnected, and keeps reporting earthquakes from JMA data if P2PQuake goes down
-- Attaches the intensity map from Yahoo! JAPAN Weather & Disaster
+- Shows the intensity in each prefecture and the intensity map from Yahoo! JAPAN Weather & Disaster
+- Sends the server owner a direct message, once, when alerts can no longer be delivered
 
 ## Notification stages
 
@@ -67,6 +68,7 @@ Invite the bot with the `bot` and `applications.commands` scopes and these permi
 | `/quake test` | Send a test alert | Manage Server |
 | `/quake status` | Show the current settings | None |
 | `/quake latest` | Show the latest 1 to 5 earthquakes | None |
+| `/quake help` | Explain how to use the bot and what it sends | None |
 
 ## Configuration
 

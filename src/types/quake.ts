@@ -21,6 +21,8 @@ export interface GuildQuakeSettings {
   notifyShaking: boolean;
   notifyTsunami: boolean;
   imageMode: ImageMode;
+  /** Set while a delivery problem has been reported to the server. */
+  deliveryFailedAt: number | null;
   updatedAt: number;
 }
 

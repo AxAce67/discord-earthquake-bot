@@ -99,7 +99,7 @@ describe("commands and settings panel", () => {
     expect(sendTestNotification).not.toHaveBeenCalled();
   });
 
-  it.each(["status", "latest"])("leaves %s open to everyone", async (subcommand) => {
+  it.each(["status", "latest", "help"])("leaves %s open to everyone", async (subcommand) => {
     expect(await command(subcommand, 0n)).not.toContain("サーバー管理");
   });
 

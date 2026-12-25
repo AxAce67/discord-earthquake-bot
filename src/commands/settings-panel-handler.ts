@@ -4,7 +4,7 @@ import {
   type ChatInputCommandInteraction,
   type MessageComponentInteraction
 } from "discord.js";
-import { checkChannelAccess } from "../services/channel-access.js";
+import { checkChannelAccess, findChannelProblem } from "../services/channel-access.js";
 import { QuakeConfigService, type GuildSettingsChanges } from "../services/quake-config-service.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
 import { PREFECTURES } from "../domain/prefectures.js";
@@ -24,7 +24,8 @@ export class SettingsPanelHandler {
 
   async open(interaction: ChatInputCommandInteraction<"cached">): Promise<void> {
     const settings = await this.configService.get(interaction.guildId);
-    await interaction.reply({ ...buildSettingsPanel(settings), flags: MessageFlags.Ephemeral });
+    const problem = await findChannelProblem(interaction.guild, settings.channelId);
+    await interaction.reply({ ...buildSettingsPanel(settings, problem), flags: MessageFlags.Ephemeral });
   }
 
   async handle(interaction: MessageComponentInteraction): Promise<boolean> {
@@ -52,7 +53,8 @@ export class SettingsPanelHandler {
       typeof result === "string"
         ? await this.configService.get(interaction.guildId)
         : await this.configService.update(interaction.guildId, result);
-    await interaction.editReply(buildSettingsPanel(settings));
+    const problem = await findChannelProblem(interaction.guild, settings.channelId);
+    await interaction.editReply(buildSettingsPanel(settings, problem));
     return true;
   }
 

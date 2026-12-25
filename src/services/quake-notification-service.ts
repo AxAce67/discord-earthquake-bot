@@ -1,18 +1,18 @@
 import type pino from "pino";
 import {
-  ChannelType,
   DiscordAPIError,
   RESTJSONErrorCodes,
-  type Client,
-  type EmbedBuilder,
-  type TextChannel
+  type Client
 } from "discord.js";
 import { GuildSettingsRepository, QuakeNotificationRepository } from "../storage/repositories.js";
 import type { GuildQuakeSettings, QuakeEvent } from "../types/quake.js";
 import type { TsunamiEvent } from "../types/tsunami.js";
-import { buildQuakeEmbed } from "../ui/quake-embed.js";
+import type { NoticeMessage } from "../ui/format.js";
+import { buildTestMessage } from "../ui/quake-message.js";
 import { KeyedQueue } from "../utils/async.js";
 import { DeliveryQueue } from "../utils/delivery-queue.js";
+import { isNotificationChannel, type NotificationChannel } from "./channel-access.js";
+import { DeliveryFailureReporter } from "./delivery-failure-reporter.js";
 import { createQuakeNotice, createTsunamiNotice, type Notice } from "./notices.js";
 
 const DELIVERY_CONCURRENCY = 20;
@@ -24,23 +24,24 @@ interface Delivery {
   notice: Notice;
 }
 
-function isSendableChannel(channel: unknown): channel is TextChannel {
-  return !!channel && typeof channel === "object" && "type" in channel && channel.type === ChannelType.GuildText;
-}
+const NO_MENTIONS = { parse: [] };
 
 export class QuakeNotificationService {
   private readonly publishQueue = new KeyedQueue();
   private readonly deliveries = new DeliveryQueue<Delivery>(
     DELIVERY_CONCURRENCY,
     (delivery) => this.deliver(delivery),
-    (error, { settings, channelId, notice }) =>
-      this.logger.error({ err: error, guildId: settings.guildId, channelId, noticeId: notice.id }, "Failed to deliver notification")
+    (error, { settings: { guildId }, channelId, notice }) => {
+      this.logger.error({ err: error, guildId, channelId, noticeId: notice.id }, "Failed to deliver notification");
+      void this.failures.report(guildId, channelId);
+    }
   );
 
   constructor(
     private readonly client: Client,
     private readonly settings: GuildSettingsRepository,
     private readonly notifications: QuakeNotificationRepository,
+    private readonly failures: DeliveryFailureReporter,
     private readonly logger: pino.Logger
   ) {}
 
@@ -56,38 +57,8 @@ export class QuakeNotificationService {
     return this.deliveries.idle();
   }
 
-  async sendTestNotification(channel: TextChannel): Promise<void> {
-    const now = Date.now();
-    const event: QuakeEvent = {
-      id: "test-event",
-      canonicalEventId: "test-event",
-      jmaEventId: null,
-      temporaryEventKey: "test-event",
-      sourceFirst: "p2pquake",
-      occurredAt: now,
-      hypocenterName: "テスト震源",
-      latitude: 35,
-      longitude: 139,
-      depthKm: 10,
-      magnitude: 4.2,
-      maxIntensity: 30,
-      tsunamiStatus: "None",
-      issueType: "DetailScale",
-      status: "final",
-      rawFastPayload: "{}",
-      rawAuthoritativePayload: "{}",
-      sourcesSeen: ["p2pquake", "jma", "yahoo"],
-      eew: null,
-      feltAreas: [],
-      intensities: {},
-      lastIssuedAt: now,
-      imageUrl: null,
-      sourceUrl: null,
-      createdAt: now,
-      updatedAt: now
-    };
-
-    await channel.send({ embeds: [buildQuakeEmbed(event, "テスト")] });
+  async sendTestNotification(channel: NotificationChannel): Promise<void> {
+    await channel.send({ ...buildTestMessage(), allowedMentions: NO_MENTIONS });
   }
 
   private publish(notice: Notice): Promise<void> {
@@ -131,8 +102,9 @@ export class QuakeNotificationService {
     }
 
     const channel = await this.client.channels.fetch(channelId).catch(() => null);
-    if (!isSendableChannel(channel)) {
+    if (!isNotificationChannel(channel)) {
       this.logger.warn({ guildId, channelId }, "Configured notification channel is not sendable");
+      await this.failures.report(guildId, channelId);
       return;
     }
 
@@ -151,9 +123,10 @@ export class QuakeNotificationService {
       }
     }
 
-    const embed = notice.render(existing);
-    const edited = isSameChannel && (await this.tryEdit(channel, existing.messageId, embed));
-    const messageId = edited ? existing.messageId : (await channel.send({ embeds: [embed] })).id;
+    const edited = isSameChannel && (await this.tryEdit(channel, existing.messageId, notice.message));
+    const messageId = edited
+      ? existing.messageId
+      : (await channel.send({ ...notice.message, allowedMentions: NO_MENTIONS })).id;
 
     await this.notifications.save({
       eventId: notice.id,
@@ -167,6 +140,9 @@ export class QuakeNotificationService {
       alertState: notice.settledState(existing?.alertState ?? "none", settings),
       updatedAt: Date.now()
     });
+    if (settings.deliveryFailedAt !== null) {
+      await this.settings.clearDeliveryFailure(guildId);
+    }
     this.logger.info(
       { guildId, noticeId: notice.id, messageId },
       edited ? "Updated notification" : existing ? "Recreated notification" : "Sent notification"
@@ -174,9 +150,9 @@ export class QuakeNotificationService {
   }
 
   /** Returns false only if the message was deleted; reposting on other errors would duplicate it. */
-  private async tryEdit(channel: TextChannel, messageId: string, embed: EmbedBuilder): Promise<boolean> {
+  private async tryEdit(channel: NotificationChannel, messageId: string, message: NoticeMessage): Promise<boolean> {
     try {
-      await channel.messages.edit(messageId, { embeds: [embed] });
+      await channel.messages.edit(messageId, { ...message, allowedMentions: NO_MENTIONS });
       return true;
     } catch (error) {
       if (error instanceof DiscordAPIError && error.code === RESTJSONErrorCodes.UnknownMessage) {

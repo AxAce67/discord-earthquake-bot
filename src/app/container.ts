@@ -16,6 +16,7 @@ import { QuakeMergeService } from "../services/quake-merge-service.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
 import { QuakeIngestService } from "../services/quake-ingest-service.js";
 import { TsunamiService } from "../services/tsunami-service.js";
+import { DeliveryFailureReporter } from "../services/delivery-failure-reporter.js";
 import { QuakeConfigService } from "../services/quake-config-service.js";
 import { QuakeCommandHandler } from "../commands/quake-command-handler.js";
 import { SettingsPanelHandler } from "../commands/settings-panel-handler.js";
@@ -52,6 +53,7 @@ export async function createAppContainer(): Promise<AppContainer> {
     client,
     settings,
     notifications,
+    new DeliveryFailureReporter(client, settings, logger.child({ service: "delivery-failure" })),
     logger.child({ service: "notify" })
   );
   const ingestService = new QuakeIngestService(

@@ -6,12 +6,12 @@ import {
   SlashCommandBuilder,
   type ChatInputCommandInteraction
 } from "discord.js";
-import { checkChannelAccess } from "../services/channel-access.js";
+import { checkChannelAccess, findChannelProblem } from "../services/channel-access.js";
 import { QuakeConfigService } from "../services/quake-config-service.js";
 import { QuakeEventRepository } from "../storage/repositories.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
-import { dateTimeFormat, formatScaleValue } from "../ui/format.js";
-import { formatStatusLabel } from "../ui/quake-embed.js";
+import { buildHelpEmbed } from "../ui/help-embed.js";
+import { buildQuakeMessage, formatQuakeDetails, formatQuakeTitle } from "../ui/quake-message.js";
 import { buildSettingsEmbed } from "../ui/settings-panel.js";
 import { SettingsPanelHandler } from "./settings-panel-handler.js";
 
@@ -37,12 +37,13 @@ export const quakeCommands = [
     .addSubcommand((subcommand) =>
       subcommand.setName("test").setDescription("テスト用の地震通知を送信します")
     )
+    .addSubcommand((subcommand) => subcommand.setName("help").setDescription("使い方と、届く情報の種類を説明します"))
     .addSubcommand((subcommand) =>
       subcommand
         .setName("latest")
-        .setDescription("保存されている最新の地震情報を表示します")
+        .setDescription("最近の地震情報を表示します")
         .addIntegerOption((option) =>
-          option.setName("count").setDescription("表示件数").setMinValue(1).setMaxValue(5)
+          option.setName("count").setDescription("表示件数（省略すると最新の1件を詳しく表示）").setMinValue(1).setMaxValue(5)
         )
     )
     .setContexts(InteractionContextType.Guild)
@@ -97,6 +98,9 @@ export class QuakeCommandHandler {
       case "test":
         await this.handleTest(interaction);
         return true;
+      case "help":
+        await interaction.reply({ embeds: [buildHelpEmbed()], flags: EPHEMERAL_FLAG });
+        return true;
       case "latest":
         await this.handleLatest(interaction);
         return true;
@@ -129,7 +133,8 @@ export class QuakeCommandHandler {
 
   private async handleStatus(interaction: ChatInputCommandInteraction<"cached">): Promise<void> {
     const settings = await this.configService.get(interaction.guildId);
-    await interaction.reply({ embeds: [buildSettingsEmbed(settings)], flags: EPHEMERAL_FLAG });
+    const problem = await findChannelProblem(interaction.guild, settings.channelId);
+    await interaction.reply({ embeds: [buildSettingsEmbed(settings, problem)], flags: EPHEMERAL_FLAG });
   }
 
   private async handleTest(interaction: ChatInputCommandInteraction<"cached">): Promise<void> {
@@ -148,22 +153,23 @@ export class QuakeCommandHandler {
 
     if (events.length === 0) {
       await interaction.reply({
-        content: "保存されている地震情報はまだありません。",
+        content: "まだ地震情報を受け取っていません。",
         flags: EPHEMERAL_FLAG
       });
       return;
     }
 
-    const embed = new EmbedBuilder().setTitle("最新の地震情報").setColor(0xe67700);
-    for (const event of events) {
-      embed.addFields({
-        name: `${dateTimeFormat.format(event.occurredAt)} / ${event.hypocenterName ?? "震源不明"}`,
-        value: `最大震度: ${formatScaleValue(event.maxIntensity)}\nM${event.magnitude?.toFixed(1) ?? "?"} / 深さ ${
-          event.depthKm !== null ? `${event.depthKm}km` : "不明"
-        }\n状態: ${formatStatusLabel(event)}`
-      });
+    const [latest] = events;
+    const detail = count === 1 && latest ? await this.events.findById(latest.id) : null;
+    if (detail) {
+      await interaction.reply({ embeds: buildQuakeMessage(detail).embeds, flags: EPHEMERAL_FLAG });
+      return;
     }
 
+    const embed = new EmbedBuilder()
+      .setTitle("最近の地震")
+      .setColor(0x1c7ed6)
+      .addFields(events.map((event) => ({ name: formatQuakeTitle(event), value: formatQuakeDetails(event) })));
     await interaction.reply({ embeds: [embed], flags: EPHEMERAL_FLAG });
   }
 }

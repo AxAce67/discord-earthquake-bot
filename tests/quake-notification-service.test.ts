@@ -3,6 +3,7 @@ import pino from "pino";
 import { ChannelType, DiscordAPIError, type Client } from "discord.js";
 import { createDatabase } from "../src/storage/database.js";
 import { GuildSettingsRepository, QuakeNotificationRepository } from "../src/storage/repositories.js";
+import { DeliveryFailureReporter } from "../src/services/delivery-failure-reporter.js";
 import { QuakeNotificationService } from "../src/services/quake-notification-service.js";
 import type { QuakeEvent } from "../src/types/quake.js";
 import type { TsunamiEvent, TsunamiGrade } from "../src/types/tsunami.js";
@@ -13,7 +14,8 @@ function fakeChannel(id: string) {
   return {
     type: ChannelType.GuildText,
     send: vi.fn(async () => ({ id: `${id}-message-${++sent}` })),
-    messages: { edit: vi.fn(async () => undefined) }
+    messages: { edit: vi.fn(async () => undefined) },
+    permissionsFor: () => ({ has: () => true })
   };
 }
 
@@ -21,6 +23,9 @@ describe("QuakeNotificationService", () => {
   let channels: Record<string, ReturnType<typeof fakeChannel>>;
   let service: QuakeNotificationService;
   let settings: GuildSettingsRepository;
+  let isReachable: boolean;
+  const owner = { send: vi.fn(async () => undefined) };
+  const systemChannel = { send: vi.fn(async () => ({})) };
 
   const notify = async (event: QuakeEvent) => {
     await service.notify(event);
@@ -36,6 +41,7 @@ describe("QuakeNotificationService", () => {
       regions: [],
       notifyShaking: true,
       notifyTsunami: true,
+      deliveryFailedAt: null,
       imageMode: "yahoo_best_effort",
       updatedAt: 1
     });
@@ -43,12 +49,26 @@ describe("QuakeNotificationService", () => {
   beforeEach(async () => {
     const database = await createDatabase(":memory:");
     settings = new GuildSettingsRepository(database);
+    isReachable = true;
+    owner.send.mockClear();
+    systemChannel.send.mockClear();
     channels = { a: fakeChannel("a"), b: fakeChannel("b") };
-    const client = { channels: { fetch: async (id: string) => channels[id] } } as unknown as Client;
+    const guild = {
+      name: "テストサーバー",
+      channels: { fetch: async () => (isReachable ? channels.a : null) },
+      members: { me: {} },
+      fetchOwner: async () => owner,
+      systemChannel
+    };
+    const client = {
+      channels: { fetch: async (id: string) => (isReachable ? channels[id] : null) },
+      guilds: { cache: new Map([["guild-a", guild]]) }
+    } as unknown as Client;
     service = new QuakeNotificationService(
       client,
       settings,
       new QuakeNotificationRepository(database),
+      new DeliveryFailureReporter(client, settings, pino({ enabled: false })),
       pino({ enabled: false })
     );
     await enable("guild-a", "a");
@@ -197,5 +217,27 @@ describe("QuakeNotificationService", () => {
     await service.idle();
     expect(channels.a!.send).toHaveBeenCalledTimes(1);
     expect(channels.b!.send).not.toHaveBeenCalled();
+  });
+
+  it("tells the owner once about a lost channel, and again only after it worked", async () => {
+    isReachable = false;
+    await notify(quakeEvent({ id: "1" }));
+    await notify(quakeEvent({ id: "2" }));
+    expect(owner.send).toHaveBeenCalledTimes(1);
+
+    isReachable = true;
+    await notify(quakeEvent({ id: "3" }));
+    expect((await settings.load("guild-a")).deliveryFailedAt).toBeNull();
+
+    isReachable = false;
+    owner.send.mockRejectedValueOnce(new Error("closed"));
+    await notify(quakeEvent({ id: "4" }));
+    expect(systemChannel.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not report temporary failures", async () => {
+    channels.a!.send.mockRejectedValueOnce(new Error("timeout"));
+    await notify(quakeEvent());
+    expect(owner.send).not.toHaveBeenCalled();
   });
 });

@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import type { EmbedBuilder } from "discord.js";
 import { isAreaInRegions } from "../domain/prefectures.js";
 import { getIntensityIn, hasActiveWarning } from "../domain/quake-event.js";
 import { getGradeRank, getHighestGrade } from "../domain/tsunami.js";
-import type { AlertState, GuildQuakeSettings, NotificationRecord, QuakeEvent } from "../types/quake.js";
+import type { AlertState, GuildQuakeSettings, QuakeEvent } from "../types/quake.js";
 import type { TsunamiEvent } from "../types/tsunami.js";
-import { buildQuakeEmbed } from "../ui/quake-embed.js";
-import { TSUNAMI_ADVICE, TSUNAMI_LABELS, buildTsunamiEmbed } from "../ui/tsunami-embed.js";
+import type { NoticeMessage } from "../ui/format.js";
+import { buildQuakeMessage } from "../ui/quake-message.js";
+import { TSUNAMI_ADVICE, TSUNAMI_LABELS, buildTsunamiMessage } from "../ui/tsunami-message.js";
 
 export interface Alert {
   state: AlertState;
@@ -21,35 +21,23 @@ export interface Notice {
   isUrgent: boolean;
   /** False once there is nothing left to tell guilds that never received it. */
   canStart: boolean;
+  message: NoticeMessage;
   fingerprint: string;
   isWanted(settings: GuildQuakeSettings): boolean;
-  render(existing: NotificationRecord | null): EmbedBuilder;
   /** Edits do not ping anyone, so important changes also need a reply. */
   nextAlert(current: AlertState, settings: GuildQuakeSettings): Alert | null;
   settledState(current: AlertState, settings: GuildQuakeSettings): AlertState;
 }
 
 /** Ignores the timestamp, which changes on every update. */
-function fingerprint(embed: EmbedBuilder): string {
-  const { timestamp: _timestamp, ...content } = embed.toJSON();
-  return createHash("sha256").update(JSON.stringify(content)).digest("hex");
-}
-
-function describeUpdate(event: QuakeEvent, existing: NotificationRecord | null): string {
-  if (!existing) {
-    return "初報";
-  }
-  if (event.imageUrl && existing.imageUrl !== event.imageUrl) {
-    return "画像追加";
-  }
-  if (event.issueType === "Destination" || event.issueType === "ScaleAndDestination") {
-    return "震源更新";
-  }
-  return event.status === "final" ? "詳細更新" : "情報更新";
+function fingerprint({ content, embeds: [embed] }: NoticeMessage): string {
+  const { timestamp: _timestamp, ...visible } = embed.toJSON();
+  return createHash("sha256").update(JSON.stringify([content, visible])).digest("hex");
 }
 
 export function createQuakeNotice(event: QuakeEvent): Notice {
   const isWarned = hasActiveWarning(event);
+  const message = buildQuakeMessage(event);
 
   return {
     id: event.id,
@@ -57,7 +45,8 @@ export function createQuakeNotice(event: QuakeEvent): Notice {
     sourceUrl: event.sourceUrl,
     isUrgent: event.status === "warning",
     canStart: event.status !== "withdrawn" && event.status !== "cancelled",
-    fingerprint: fingerprint(buildQuakeEmbed(event, "-")),
+    message,
+    fingerprint: fingerprint(message),
     // Shaking is reported before any intensity is known, so the threshold cannot apply to it.
     isWanted: ({ notifyShaking, regions, thresholdIntensity }) => {
       if (event.status === "suspected") {
@@ -66,7 +55,6 @@ export function createQuakeNotice(event: QuakeEvent): Notice {
       const intensity = getIntensityIn(event, regions);
       return intensity >= thresholdIntensity && (regions.length === 0 || intensity > 0);
     },
-    render: (existing) => buildQuakeEmbed(event, describeUpdate(event, existing)),
     nextAlert: (current) => {
       if (isWarned && current === "none") {
         return {
@@ -83,6 +71,7 @@ export function createQuakeNotice(event: QuakeEvent): Notice {
 }
 
 export function createTsunamiNotice(tsunami: TsunamiEvent): Notice {
+  const message = buildTsunamiMessage(tsunami);
   const areasFor = ({ regions }: GuildQuakeSettings) =>
     tsunami.areas.filter(({ name }) => isAreaInRegions(name, regions));
   const settledState = (settings: GuildQuakeSettings): AlertState => {
@@ -96,9 +85,9 @@ export function createTsunamiNotice(tsunami: TsunamiEvent): Notice {
     sourceUrl: null,
     isUrgent: !tsunami.cancelled,
     canStart: !tsunami.cancelled,
-    fingerprint: fingerprint(buildTsunamiEmbed(tsunami)),
+    message,
+    fingerprint: fingerprint(message),
     isWanted: (settings) => settings.notifyTsunami && areasFor(settings).length > 0,
-    render: () => buildTsunamiEmbed(tsunami),
     nextAlert: (current, settings) => {
       if (tsunami.cancelled) {
         return current === "cancelled"
