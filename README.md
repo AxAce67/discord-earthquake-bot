@@ -117,3 +117,7 @@ npm run timings # 発表から投稿までにかかった時間の集計（直�
 - [Yahoo!天気・災害](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/)（予備の震度分布画像）
 - [気象庁 予報区等GISデータ](https://www.data.jma.go.jp/developer/gis.html)・[震度観測点一覧](https://www.data.jma.go.jp/eqev/data/intens-st/)（加工して `assets/` に収録。`scripts/build-map-assets.py` で作り直せます）
 - [Noto Sans JP](https://github.com/notofonts/noto-cjk)（地図の文字。SIL Open Font License 1.1）
+
+## ライセンス
+
+コードは [MIT](LICENSE) です。`assets/` の地図と観測点のデータは気象庁のものを加工しており、フォントは [SIL Open Font License 1.1](assets/fonts/OFL.txt) に従います。

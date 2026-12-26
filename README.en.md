@@ -117,3 +117,7 @@ npm run timings # Time from announcement to post over the last 30 days
 - [Yahoo! JAPAN Weather & Disaster](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/) (fallback intensity maps)
 - [JMA GIS data](https://www.data.jma.go.jp/developer/gis.html) and [intensity stations](https://www.data.jma.go.jp/eqev/data/intens-st/) (processed into `assets/`; rebuild with `scripts/build-map-assets.py`)
 - [Noto Sans JP](https://github.com/notofonts/noto-cjk) (map text, SIL Open Font License 1.1)
+
+## License
+
+The code is under the [MIT License](LICENSE). The map and station data in `assets/` are processed from JMA data, and the fonts are under the [SIL Open Font License 1.1](assets/fonts/OFL.txt).
