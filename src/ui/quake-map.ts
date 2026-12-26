@@ -12,6 +12,7 @@ import {
   composeImage,
   createProjection,
   drawLand,
+  drawOrigin,
   fitName,
   measure,
   renderPng,
@@ -19,6 +20,7 @@ import {
   type Point
 } from "./map-canvas.js";
 import { getTexts, type Texts } from "./texts/index.js";
+import { buildWarningMapSvg } from "./warning-map.js";
 
 const MARGIN = 65;
 const BADGE_RADIUS = 21;
@@ -123,11 +125,7 @@ function drawMap(texts: Texts, event: QuakeEvent): string | null {
       : "";
   });
 
-  const mark = (width: number, color: string): string =>
-    cross
-      ? `<path d="M${cross.x - 17} ${cross.y - 17}L${cross.x + 17} ${cross.y + 17}M${cross.x + 17} ${cross.y - 17}L${cross.x - 17} ${cross.y + 17}" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`
-      : "";
-  return land + badges.join("") + mark(15, "#ffffff") + mark(8, "#e03131");
+  return land + badges.join("") + (cross ? drawOrigin(cross) : "");
 }
 
 function drawPanel(texts: Texts, event: QuakeEvent): string {
@@ -182,11 +180,14 @@ export function buildQuakeMapSvg(event: QuakeEvent, language: Language, isTest =
 }
 
 export function canDrawQuakeMap(event: QuakeEvent): boolean {
-  return !isPreliminary(event) && Object.keys(event.intensities).length > 0;
+  return event.status === "warning"
+    ? (event.eew?.areas.length ?? 0) > 0
+    : !isPreliminary(event) && Object.keys(event.intensities).length > 0;
 }
 
-/** Returns null when the report has no intensities in Japan to draw. */
+/** Returns null when there is no place in Japan to draw. */
 export async function renderQuakeMap(event: QuakeEvent, language: Language, isTest = false): Promise<Buffer | null> {
-  const svg = buildQuakeMapSvg(event, language, isTest);
+  const svg =
+    event.status === "warning" ? buildWarningMapSvg(event, language) : buildQuakeMapSvg(event, language, isTest);
   return svg ? renderPng(svg) : null;
 }

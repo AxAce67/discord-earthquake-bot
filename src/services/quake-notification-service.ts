@@ -161,7 +161,7 @@ export class QuakeNotificationService {
         continue;
       }
 
-      const isAlert = notice.isUrgent || (record && planReply(notice, settings, record) !== null);
+      const isAlert = record ? planReply(notice, settings, record) !== null : notice.isUrgent;
       const delivery = { settings, channelId, notice, timing };
       if (record && !isAlert) {
         updates.push([key, delivery]);
@@ -174,7 +174,7 @@ export class QuakeNotificationService {
     const languages = new Set(updates.map(([, { settings }]) => settings.language));
     await Promise.all([...languages].map((language) => notice.drawMap && resolveWithin(notice.drawMap(language), MAP_WAIT_MS)));
     for (const [key, delivery] of updates) {
-      this.deliveries.push(key, delivery, PRIORITY.update);
+      this.deliveries.push(key, delivery, notice.isUrgent ? PRIORITY.alert : PRIORITY.update);
     }
     if (timing) {
       void this.idle()

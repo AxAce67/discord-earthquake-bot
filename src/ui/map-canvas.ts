@@ -158,3 +158,14 @@ export function composeImage(parts: {
 export async function renderPng(svg: string): Promise<Buffer> {
   return (await renderAsync(svg, { font: FONT })).asPng();
 }
+
+/** The cross that marks a hypocenter. */
+export function drawOrigin({ x, y }: { x: number; y: number }): string {
+  const path = `M${x - 17} ${y - 17}L${x + 17} ${y + 17}M${x + 17} ${y - 17}L${x - 17} ${y + 17}`;
+  return [
+    ["#ffffff", 15],
+    ["#e03131", 8]
+  ]
+    .map(([color, width]) => `<path d="${path}" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`)
+    .join("");
+}

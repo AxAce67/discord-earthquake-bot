@@ -3,6 +3,7 @@ import { summarizeAreaIntensities } from "../src/domain/seismic-areas.js";
 import { createTestEvent } from "../src/ui/quake-message.js";
 import { buildQuakeMapSvg, renderQuakeMap } from "../src/ui/quake-map.js";
 import { buildTsunamiMapSvg } from "../src/ui/tsunami-map.js";
+import { buildWarningMapSvg } from "../src/ui/warning-map.js";
 import { quakeEvent } from "./fixtures.js";
 
 const JAPANESE = /[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/;
@@ -63,5 +64,33 @@ describe("tsunami map", () => {
   it("leaves no Japanese in English maps and draws nothing for unknown coasts", () => {
     expect(build([area("石川県能登", "major", "１０ｍ超")], "en")).not.toMatch(JAPANESE);
     expect(build([area("どこでもない海岸", "watch", "１ｍ")])).toBeNull();
+  });
+});
+
+describe("early warning map", () => {
+  const warned = (names: string[]) =>
+    quakeEvent({
+      status: "warning",
+      eew: {
+        eventId: "1",
+        serial: 2,
+        issuedAt: 1,
+        cancelled: false,
+        hypocenterName: "北海道東方沖",
+        latitude: 43.7,
+        longitude: 147.2,
+        areas: names.map((name) => ({ pref: "北海道道東", name }))
+      }
+    });
+
+  it("paints every warned area alike and shows no predicted strength", () => {
+    const svg = buildWarningMapSvg(warned(["根室地方南部", "根室地方中部"]), "ja") ?? "";
+    expect(svg.match(/<path[^>]*fill="#ff2800"/g)).toHaveLength(2);
+    expect(svg).not.toMatch(/震度|規模|>M\d/);
+  });
+
+  it("leaves no Japanese in English and draws nothing for unknown areas", () => {
+    expect(buildWarningMapSvg(warned(["根室地方南部"]), "en")).not.toMatch(JAPANESE);
+    expect(buildWarningMapSvg(warned(["どこでもない地域"]), "ja")).toBeNull();
   });
 });

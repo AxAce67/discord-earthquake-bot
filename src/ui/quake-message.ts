@@ -70,7 +70,7 @@ function formatSources(texts: Texts, event: QuakeEvent, hasMap: boolean): string
   return links.join(texts.dot);
 }
 
-function buildPreliminaryMessage(texts: Texts, event: QuakeEvent): NoticeMessage {
+function buildPreliminaryMessage(texts: Texts, event: QuakeEvent, hasMap: boolean): NoticeMessage {
   const embed = new EmbedBuilder().setColor(NEUTRAL_COLOR).setFooter({ text: texts.officialNote });
   const moment = formatMoment(texts, event.occurredAt);
 
@@ -98,11 +98,14 @@ function buildPreliminaryMessage(texts: Texts, event: QuakeEvent): NoticeMessage
       embed
         .setAuthor({ name: author(event.eew?.serial ?? null) })
         .setTitle(title)
-        .setColor(0xe03131)
+        .setColor(0xff2800)
         .setDescription(`**${advice}**\n${estimated(moment)}`)
         .addFields({ name: areas, value: event.eew ? formatWarningAreas(texts, event.eew) : texts.unknown });
       if (place) {
         embed.addFields({ name: hypocenter, value: place });
+      }
+      if (hasMap) {
+        embed.setImage(`attachment://${MAP_FILE_NAME}`);
       }
       return { content: preview(place), embeds: [embed] };
     }
@@ -148,7 +151,7 @@ function buildReportMessage(texts: Texts, event: QuakeEvent, hasMap: boolean): N
 /** `hasMap` says that our own map is attached, which replaces the Yahoo image. */
 export function buildQuakeMessage(event: QuakeEvent, language: Language, hasMap = false): NoticeMessage {
   const texts = getTexts(language);
-  const message = isPreliminary(event) ? buildPreliminaryMessage(texts, event) : buildReportMessage(texts, event, hasMap);
+  const message = isPreliminary(event) ? buildPreliminaryMessage(texts, event, hasMap) : buildReportMessage(texts, event, hasMap);
   message.embeds[0].setTimestamp(event.updatedAt);
   return message;
 }
