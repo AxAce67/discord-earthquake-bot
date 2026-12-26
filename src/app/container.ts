@@ -20,6 +20,8 @@ import { renderTsunamiMap } from "../ui/tsunami-map.js";
 import { TimingRecorder } from "../services/delivery-timing.js";
 import { QuakeIngestService } from "../services/quake-ingest-service.js";
 import { TsunamiService } from "../services/tsunami-service.js";
+import { DatabaseBackup } from "../services/database-backup.js";
+import { HealthServer } from "../services/health-server.js";
 import { DeliveryFailureReporter } from "../services/delivery-failure-reporter.js";
 import { QuakeConfigService } from "../services/quake-config-service.js";
 import { QuakeCommandHandler } from "../commands/quake-command-handler.js";
@@ -29,6 +31,8 @@ import { InteractionHandler } from "../interactions/interaction-handler.js";
 export interface AppContainer {
   config: AppConfig;
   client: Client;
+  backup: DatabaseBackup;
+  health: HealthServer;
   configService: QuakeConfigService;
   database: SqliteDatabase;
   ingestService: QuakeIngestService;
@@ -89,6 +93,11 @@ export async function createAppContainer(): Promise<AppContainer> {
   return {
     config,
     client,
+    backup: new DatabaseBackup(database, config.DATABASE_URL, logger.child({ service: "backup" })),
+    health: new HealthServer(
+      { discord: () => client.isReady(), p2pquake: () => p2pquakeClient.isConnected },
+      logger.child({ service: "health" })
+    ),
     configService,
     database,
     ingestService,

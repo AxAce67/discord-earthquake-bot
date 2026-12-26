@@ -86,9 +86,28 @@ bot をサーバーに招待するときは、スコープに `bot` と `applica
 |---|---|
 | `DATABASE_URL` | SQLite ファイルの保存先 |
 | `LOG_LEVEL` | ログの詳しさ |
+| `HEALTH_PORT` | 監視用の HTTP サーバーのポート（空なら起動しない） |
 | `P2PQUAKE_LOG_INCOMING` | `true` にすると、受信した情報をすべてログに出す |
 | `YAHOO_IMAGE_RETRY_DELAYS_MS` | 画像の取得を試みるタイミング（地震情報の受信からの経過ミリ秒） |
 | `JMA_POLL_INTERVAL_MS` | 気象庁のデータを確認する間隔（ミリ秒） |
+
+## Docker で動かす
+
+```bash
+docker build -t pwave .
+docker run --rm --env-file .env -e DATABASE_URL=/data/pwave.sqlite -e HEALTH_PORT=8080 pwave node dist/scripts/register-commands.js
+docker run -d --name pwave --restart unless-stopped --env-file .env \
+  -e DATABASE_URL=/data/pwave.sqlite -e HEALTH_PORT=8080 -v pwave-data:/data pwave
+```
+
+同じトークンで 2 つ同時に動かすと、通知が二重に届きます。更新するときは、古いほうを止めてから起動してください。
+
+- `/live` はプロセスが動いていれば 200 を返します（コンテナのヘルスチェック用）。
+- `/ready` は Discord と P2P地震情報の両方につながっていれば 200、どちらかが切れていれば 503 を返します（監視用）。
+
+## バックアップ
+
+データベースと同じ場所の `backups/` に、1 日 1 回控えを作り、7 日分を残します。戻すときは bot を止め、データベースの `-wal` と `-shm` のファイルを消してから、控えをデータベースのファイル名でコピーします。
 
 ## 開発
 

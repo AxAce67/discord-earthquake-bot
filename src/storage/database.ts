@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+import { DatabaseSync, backup, type SQLInputValue, type StatementSync } from "node:sqlite";
 
 export class SqliteDatabase {
   private readonly db: DatabaseSync;
@@ -24,6 +24,11 @@ export class SqliteDatabase {
 
   async run(sql: string, ...params: SQLInputValue[]): Promise<void> {
     this.prepare(sql).run(...params);
+  }
+
+  /** Copies a consistent state while the database stays in use. */
+  async backup(filename: string): Promise<void> {
+    await backup(this.db, filename);
   }
 
   async close(): Promise<void> {

@@ -23,6 +23,10 @@ export class P2PQuakeClient {
     private readonly handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS
   ) {}
 
+  get isConnected(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN;
+  }
+
   start(handlers: P2PQuakeHandlers): void {
     this.isStopping = false;
     this.connect(handlers);

@@ -2,7 +2,7 @@ import { createAppContainer } from "./app/container.js";
 
 async function main(): Promise<void> {
   const container = await createAppContainer();
-  const { client, config, configService, ingestService, interactionHandler, logger, database } = container;
+  const { client, config, configService, ingestService, interactionHandler, logger, database, backup, health } = container;
 
   interactionHandler.register();
 
@@ -29,6 +29,8 @@ async function main(): Promise<void> {
     logger.info({ signal }, "Shutting down PWave");
     await ingestService.stop().catch((error) => logger.error({ err: error }, "Failed to stop ingest service"));
     await client.destroy();
+    health.stop();
+    await backup.stop();
     await database.close().catch((error) => logger.error({ err: error }, "Failed to close database"));
     process.exit(0);
   };
@@ -40,6 +42,10 @@ async function main(): Promise<void> {
     void shutdown("SIGTERM");
   });
 
+  backup.start();
+  if (config.HEALTH_PORT) {
+    await health.start(config.HEALTH_PORT);
+  }
   await client.login(config.DISCORD_TOKEN);
 }
 

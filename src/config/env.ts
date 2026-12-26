@@ -24,6 +24,8 @@ const envSchema = z.object({
   DISCORD_TOKEN: z.string().min(1),
   DISCORD_CLIENT_ID: z.string().min(1),
   DATABASE_URL: z.string().min(1).default("./data/quake-bot.sqlite"),
+  // Compose files pass unset variables as empty strings.
+  HEALTH_PORT: z.preprocess((value) => (value === "" ? undefined : value), z.coerce.number().int().min(1).max(65535).optional()),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
   P2PQUAKE_WS_URL: z.string().url().default("wss://api.p2pquake.net/v2/ws"),
   P2PQUAKE_HTTP_BASE_URL: z.string().url().default("https://api.p2pquake.net/v2"),

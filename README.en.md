@@ -86,9 +86,28 @@ Only `DISCORD_TOKEN` and `DISCORD_CLIENT_ID` are required. See [.env.example](.e
 |---|---|
 | `DATABASE_URL` | Path to the SQLite file |
 | `LOG_LEVEL` | Log verbosity |
+| `HEALTH_PORT` | Port of the HTTP server for monitoring (not started when empty) |
 | `P2PQUAKE_LOG_INCOMING` | Set to `true` to log every incoming message |
 | `YAHOO_IMAGE_RETRY_DELAYS_MS` | When to try fetching the image, in milliseconds after a report arrives |
 | `JMA_POLL_INTERVAL_MS` | How often to check JMA data, in milliseconds |
+
+## Running with Docker
+
+```bash
+docker build -t pwave .
+docker run --rm --env-file .env -e DATABASE_URL=/data/pwave.sqlite -e HEALTH_PORT=8080 pwave node dist/scripts/register-commands.js
+docker run -d --name pwave --restart unless-stopped --env-file .env \
+  -e DATABASE_URL=/data/pwave.sqlite -e HEALTH_PORT=8080 -v pwave-data:/data pwave
+```
+
+Two copies running on one token send every alert twice. When updating, stop the old one before starting the new one.
+
+- `/live` returns 200 while the process works (for the container health check).
+- `/ready` returns 200 while both Discord and P2PQuake are connected, and 503 otherwise (for monitoring).
+
+## Backups
+
+The bot copies its database once a day to `backups/` next to it, and keeps seven days. To restore one, stop the bot, delete the `-wal` and `-shm` files of the database, and copy the backup over the database file.
 
 ## Development
 
