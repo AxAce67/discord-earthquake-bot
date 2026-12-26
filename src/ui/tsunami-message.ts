@@ -5,6 +5,7 @@ import type { TsunamiArea, TsunamiEvent, TsunamiGrade } from "../types/tsunami.j
 import {
   INFO_COLOR,
   JMA_TSUNAMI_URL,
+  MAP_FILE_NAME,
   NEUTRAL_COLOR,
   P2PQUAKE_URL,
   formatMoment,
@@ -14,9 +15,9 @@ import {
 import { getTexts, type Texts } from "./texts/index.js";
 
 const COLORS: Readonly<Record<TsunamiGrade, number>> = {
-  major: 0x7b2cbf,
-  warning: 0xe03131,
-  watch: 0xf08c00,
+  major: 0xc800ff,
+  warning: 0xff2800,
+  watch: 0xfaf500,
   unknown: INFO_COLOR
 };
 
@@ -25,7 +26,7 @@ function formatArea(texts: Texts, { name, height, arrival }: TsunamiArea): strin
   return details ? texts.entry(texts.place(name), details) : `**${texts.place(name)}**`;
 }
 
-export function buildTsunamiMessage(tsunami: TsunamiEvent, language: Language): NoticeMessage {
+export function buildTsunamiMessage(tsunami: TsunamiEvent, language: Language, hasMap = false): NoticeMessage {
   const texts = getTexts(language);
   const { author, grades, advice, title, issued, areaCount, others, lifted } = texts.tsunami;
   const moment = formatMoment(texts, tsunami.issuedAt);
@@ -60,6 +61,10 @@ export function buildTsunamiMessage(tsunami: TsunamiEvent, language: Language): 
     name: texts.sources,
     value: `[${texts.sourceNames.jma}](${JMA_TSUNAMI_URL})${texts.dot}[${texts.sourceNames.p2pquake}](${P2PQUAKE_URL})`
   });
+
+  if (hasMap) {
+    embed.setImage(`attachment://${MAP_FILE_NAME}`);
+  }
 
   const [first, ...rest] = tsunami.areas.filter(({ grade }) => grade === highest);
   const place = first ? `${texts.place(first.name)}${rest.length > 0 ? others(rest.length) : ""}${texts.gap}` : "";

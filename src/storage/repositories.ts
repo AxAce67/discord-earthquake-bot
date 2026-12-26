@@ -7,6 +7,7 @@ import type {
   QuakeSourceName
 } from "../types/quake.js";
 import type { TsunamiArea, TsunamiEvent } from "../types/tsunami.js";
+import type { DeliveryTiming } from "../services/delivery-timing.js";
 import { createDefaultGuildQuakeSettings } from "../domain/quake-event.js";
 
 function parseJson<T>(value: unknown, fallback: T): T {
@@ -434,5 +435,47 @@ export class QuakeNotificationRepository {
       record.mentioned ? 1 : 0,
       record.updatedAt
     );
+  }
+}
+
+export class DeliveryTimingRepository {
+  constructor(private readonly db: SqliteDatabase) {}
+
+  async save(timing: DeliveryTiming): Promise<void> {
+    await this.db.run(
+      `INSERT INTO delivery_timings (
+        notice_id, source, kind, issued_at, relayed_at, received_at, first_posted_at, last_posted_at, map_posted_at, posted
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      timing.noticeId,
+      timing.source,
+      timing.kind,
+      timing.issuedAt,
+      timing.relayedAt,
+      timing.receivedAt,
+      timing.firstPostedAt,
+      timing.lastPostedAt,
+      timing.mapPostedAt,
+      timing.posted
+    );
+  }
+
+  async listSince(since: number): Promise<DeliveryTiming[]> {
+    const rows = await this.db.all(`SELECT * FROM delivery_timings WHERE received_at >= ? ORDER BY received_at`, since);
+    return rows.map((row) => ({
+      noticeId: String(row.notice_id),
+      source: row.source as DeliveryTiming["source"],
+      kind: String(row.kind),
+      issuedAt: toNullableNumber(row.issued_at),
+      relayedAt: toNullableNumber(row.relayed_at),
+      receivedAt: Number(row.received_at),
+      firstPostedAt: toNullableNumber(row.first_posted_at),
+      lastPostedAt: toNullableNumber(row.last_posted_at),
+      mapPostedAt: toNullableNumber(row.map_posted_at),
+      posted: Number(row.posted)
+    }));
+  }
+
+  async pruneOlderThan(thresholdMs: number): Promise<void> {
+    await this.db.run(`DELETE FROM delivery_timings WHERE received_at < ?`, thresholdMs);
   }
 }

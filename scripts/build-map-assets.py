@@ -1,8 +1,8 @@
-"""Rebuilds assets/map.json, assets/stations.json and the font subsets.
+"""Rebuilds assets/map.json, assets/coasts.json, assets/stations.json and the font subsets.
 
 Usage: python scripts/build-map-assets.py <source directory>
-The source directory holds the unzipped JMA shapefile AreaForecastLocalE_GIS, stations.json
-from https://www.data.jma.go.jp/eqev/data/intens-st/ and NotoSansJP-{Regular,Bold}.otf.
+The source directory holds the unzipped JMA shapefiles AreaForecastLocalE_GIS and AreaTsunami_GIS,
+stations.json from https://www.data.jma.go.jp/eqev/data/intens-st/ and NotoSansJP-{Regular,Bold}.otf.
 Needs: pip install pyogrio shapely fonttools
 """
 
@@ -22,6 +22,7 @@ ASSETS = Path(__file__).parent.parent / "assets"
 GRID = 0.001
 TOLERANCE = 0.008
 MIN_ISLAND_AREA = 0.0002
+MIN_COAST_LENGTH = 0.06
 
 
 def dump(name, value):
@@ -74,6 +75,25 @@ for name, geometry in zip(names, simplified):
     areas.append({"name": name, "prefecture": prefecture, "label": [round(v, 3) for v in label], "rings": rings})
 
 dump("map.json", areas)
+
+def simplify_coast(geometry):
+    lines = shapely.get_parts(geometry)
+    lines = shapely.simplify(lines[shapely.length(lines) > 0], GRID, preserve_topology=False)
+    lines = shapely.get_parts(shapely.line_merge(shapely.multilinestrings(shapely.get_parts(lines))))
+    lengths = shapely.length(lines)
+    return shapely.simplify(lines[(lengths >= MIN_COAST_LENGTH) | (lengths == lengths.max())], TOLERANCE)
+
+
+def build_coasts():
+    _, _, geometries, fields = pyogrio.raw.read(next(SOURCE.rglob("*AreaTsunami*.shp")), columns=["code", "name"], encoding="utf-8")
+    dump("coasts.json", [
+        {"name": name, "lines": [[round(v, 3) for xy in line.coords for v in xy] for line in simplify_coast(shapely.from_wkb(geometry))]}
+        for code, name, geometry in zip(*fields, geometries)
+        if code != "0"
+    ])
+
+
+build_coasts()
 dump("stations.json", {name: sorted(values) for name, values in sorted(stations.items())})
 
 # JIS level 1 and 2 kanji, kana and symbols, plus Latin.

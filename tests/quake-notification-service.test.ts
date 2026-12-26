@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import pino from "pino";
 import { ChannelType, DiscordAPIError, type Client } from "discord.js";
 import { createDatabase } from "../src/storage/database.js";
-import { GuildSettingsRepository, QuakeNotificationRepository } from "../src/storage/repositories.js";
+import { DeliveryTimingRepository, GuildSettingsRepository, QuakeNotificationRepository } from "../src/storage/repositories.js";
 import { DeliveryFailureReporter } from "../src/services/delivery-failure-reporter.js";
+import { TimingRecorder } from "../src/services/delivery-timing.js";
 import { QuakeNotificationService } from "../src/services/quake-notification-service.js";
 import type { QuakeEvent } from "../src/types/quake.js";
 import type { TsunamiEvent, TsunamiGrade } from "../src/types/tsunami.js";
@@ -24,6 +25,7 @@ describe("QuakeNotificationService", () => {
   let channels: Record<string, ReturnType<typeof fakeChannel>>;
   let service: QuakeNotificationService;
   let settings: GuildSettingsRepository;
+  let timings: DeliveryTimingRepository;
   let isReachable: boolean;
   const renderMap = vi.fn(async (): Promise<Buffer | null> => null);
   const owner = { send: vi.fn(async () => undefined) };
@@ -54,6 +56,7 @@ describe("QuakeNotificationService", () => {
   beforeEach(async () => {
     const database = await createDatabase(":memory:");
     settings = new GuildSettingsRepository(database);
+    timings = new DeliveryTimingRepository(database);
     isReachable = true;
     owner.send.mockClear();
     renderMap.mockReset().mockResolvedValue(null);
@@ -75,7 +78,8 @@ describe("QuakeNotificationService", () => {
       settings,
       new QuakeNotificationRepository(database),
       new DeliveryFailureReporter(client, settings, pino({ enabled: false })),
-      renderMap,
+      { quake: renderMap, tsunami: renderMap },
+      new TimingRecorder(timings),
       pino({ enabled: false })
     );
     await enable("guild-a", "a");
@@ -96,6 +100,17 @@ describe("QuakeNotificationService", () => {
     expect(channels.a!.send).toHaveBeenCalledTimes(1);
     expect(channels.a!.messages.edit).toHaveBeenCalledTimes(1);
   });
+
+  const eew = {
+    eventId: "20261225080035",
+    serial: 1,
+    issuedAt: 1,
+    cancelled: false,
+    hypocenterName: "神奈川県東部",
+    latitude: null,
+    longitude: null,
+    areas: [{ pref: "神奈川", name: "神奈川県東部" }]
+  };
 
   describe("maps", () => {
     const felt = { intensities: { 神奈川: 30 } };
@@ -119,8 +134,22 @@ describe("QuakeNotificationService", () => {
       await notify(quakeEvent(felt));
       await notify(quakeEvent({ ...felt, magnitude: 4.3 }));
       expect(renderMap).toHaveBeenCalledTimes(2);
-      expect(edits()).toHaveLength(2);
-      expect(edits()[1]?.[1]).toMatchObject({ attachments: [], files: [{ name: "quake-map.png" }] });
+      // The first post already had its map, because drawing finished in time.
+      expect(edits()).toHaveLength(1);
+      expect(edits()[0]?.[1]).toMatchObject({ attachments: [], files: [{ name: "map.png" }] });
+    });
+
+    it("never holds back a warning while maps are stuck", async () => {
+      renderMap.mockReturnValue(new Promise(() => undefined));
+      for (let index = 0; index < 25; index += 1) {
+        await enable(`guild-${index}`, "b");
+      }
+      await service.notify(quakeEvent(felt));
+      await vi.waitFor(() => expect(channels.b!.send).toHaveBeenCalledTimes(25));
+      void service.notify(quakeEvent({ ...felt, magnitude: 4.3 }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await service.notify(quakeEvent({ id: "event-2", status: "warning", eew }));
+      await vi.waitFor(() => expect(channels.b!.send).toHaveBeenCalledTimes(50), { timeout: 500 });
     });
 
     it("still delivers the text when drawing fails", async () => {
@@ -130,6 +159,22 @@ describe("QuakeNotificationService", () => {
       expect(channels.a!.send).toHaveBeenCalledTimes(1);
       expect(edits()).toHaveLength(1);
     });
+  });
+
+  it("records how long an update took, once per update that reached someone", async () => {
+    await enable("guild-b", "b");
+    renderMap.mockResolvedValue(Buffer.from("map"));
+    const arrival = { source: "p2pquake" as const, kind: "DetailScale", issuedAt: 1, relayedAt: 2, receivedAt: Date.now() };
+    const event = quakeEvent({ intensities: { 神奈川: 30 } });
+    await service.notify(event, arrival);
+    await service.idle();
+    await service.notify(event, arrival);
+    await service.idle();
+    const [timing, ...others] = await timings.listSince(0);
+    expect(others).toHaveLength(0);
+    expect(timing).toMatchObject({ noticeId: "event-1", kind: "DetailScale", posted: 2 });
+    expect(timing!.firstPostedAt).toBeGreaterThanOrEqual(arrival.receivedAt);
+    expect(timing!.mapPostedAt).toBeGreaterThanOrEqual(timing!.firstPostedAt!);
   });
 
   it("skips edits when only the update time changed", async () => {
@@ -166,17 +211,6 @@ describe("QuakeNotificationService", () => {
     await notify(quakeEvent({ magnitude: 4.3 }));
     expect(channels.b!.send).toHaveBeenCalledTimes(1);
   });
-
-  const eew = {
-    eventId: "20261225080035",
-    serial: 1,
-    issuedAt: 1,
-    cancelled: false,
-    hypocenterName: "神奈川県東部",
-    latitude: null,
-    longitude: null,
-    areas: [{ pref: "神奈川", name: "神奈川県東部" }]
-  };
 
   it("replies once when a shown quake becomes a warning, and once when it is cancelled", async () => {
     await notify(quakeEvent({ status: "suspected" }));
@@ -281,6 +315,14 @@ describe("QuakeNotificationService", () => {
     channels.a!.send.mockRejectedValueOnce(new Error("timeout"));
     await notify(quakeEvent());
     expect(owner.send).not.toHaveBeenCalled();
+  });
+
+  it("shows the place and intensity when asked for the latest quake", async () => {
+    renderMap.mockResolvedValue(Buffer.from("map"));
+    const event = quakeEvent({ hypocenterName: "神奈川県東部", intensities: { 神奈川: 30 } });
+    const { content, files } = await service.renderQuake(event, "ja");
+    expect(content).toContain("神奈川県東部で地震　最大震度3");
+    expect(files[0]?.description).toContain("神奈川県東部で地震");
   });
 
   describe("role mentions", () => {

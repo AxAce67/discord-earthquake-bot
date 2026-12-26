@@ -16,7 +16,7 @@ import type { Language } from "../types/quake.js";
 import { INFO_COLOR } from "../ui/format.js";
 import { getTexts, type Texts } from "../ui/texts/index.js";
 import { buildHelpEmbed } from "../ui/help-embed.js";
-import { buildQuakeMessage, formatQuakeDetails, formatQuakeTitle } from "../ui/quake-message.js";
+import { formatQuakeDetails, formatQuakeTitle } from "../ui/quake-message.js";
 import { buildSettingsEmbed } from "../ui/settings-panel.js";
 import { SettingsPanelHandler } from "./settings-panel-handler.js";
 
@@ -161,7 +161,8 @@ export class QuakeCommandHandler {
 
     const detail = count === 1 ? await this.events.findById(latest.id) : null;
     if (detail) {
-      await interaction.reply({ embeds: buildQuakeMessage(detail, language).embeds, flags: EPHEMERAL_FLAG });
+      await interaction.deferReply({ flags: EPHEMERAL_FLAG });
+      await interaction.editReply(await this.notificationService.renderQuake(detail, language));
       return;
     }
 

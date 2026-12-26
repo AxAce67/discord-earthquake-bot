@@ -3,6 +3,7 @@ import type { EewWarning, Language, QuakeEvent, QuakeSummary } from "../types/qu
 import { createPreliminaryEvent, isPreliminary } from "../domain/quake-event.js";
 import {
   JMA_QUAKE_URL,
+  MAP_FILE_NAME,
   NEUTRAL_COLOR,
   P2PQUAKE_URL,
   formatMoment,
@@ -13,7 +14,6 @@ import {
 } from "./format.js";
 import { getTexts, type Texts } from "./texts/index.js";
 
-export const MAP_FILE_NAME = "quake-map.png";
 const MAX_FELT_AREAS = 5;
 
 function formatDepth(texts: Texts, depthKm: number | null): string {

@@ -103,7 +103,19 @@ export const ja = {
     time: "発生",
     unknown: "調査中",
     unknownOrigin: "調査中",
-    moment: (timestamp: number) => `${momentFormat.format(timestamp)}ごろ`,
+    moment: (timestamp: number, isExact = false) => `${momentFormat.format(timestamp)}${isExact ? "" : "ごろ"}`,
+    badge: (scale: number) => ja.map.scale(scale).join("").replace("以上", ""),
+    legend: "震度",
+    coastLegend: "海岸の色",
+    height: "予想される最大の高さ",
+    issued: "発表",
+    areaCount: (grade: string, count: number) => `${grade}　${count}地域`,
+    actions: {
+      major: "すぐ高台へ避難",
+      warning: "すぐ高台へ避難",
+      watch: "海岸から離れる",
+      unknown: null
+    } as Readonly<Record<TsunamiGrade, string | null>>,
     scale: (scale: number | null): [digit: string, suffix: string] => {
       const [, digit = "?", suffix = ""] = /^震度(\d)(.*)$/.exec(ja.scales[scale ?? 0] ?? "") ?? [];
       return [digit, suffix.replace("（推定）", "")];

@@ -50,7 +50,7 @@ describe("buildQuakeMessage", () => {
     const event = quakeEvent({ imageUrl: "https://yahoo.test/a.png", sourceUrl: "https://yahoo.test/a.html" });
     const build = (hasMap: boolean) => buildQuakeMessage(event, "ja", hasMap).embeds[0].toJSON();
     expect(build(false).image?.url).toBe("https://yahoo.test/a.png");
-    expect(build(true).image?.url).toBe("attachment://quake-map.png");
+    expect(build(true).image?.url).toBe("attachment://map.png");
     expect(JSON.stringify(build(true))).not.toContain("yahoo");
   });
 

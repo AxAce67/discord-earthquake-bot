@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import pino from "pino";
 import { createDatabase } from "../src/storage/database.js";
-import { QuakeEventRepository, TsunamiRepository } from "../src/storage/repositories.js";
+import { DeliveryTimingRepository, QuakeEventRepository, TsunamiRepository } from "../src/storage/repositories.js";
 import { QuakeIngestService } from "../src/services/quake-ingest-service.js";
 import { QuakeMergeService } from "../src/services/quake-merge-service.js";
 import { TsunamiService } from "../src/services/tsunami-service.js";
@@ -54,6 +54,7 @@ describe("QuakeIngestService", () => {
       jma as unknown as JmaClient,
       yahoo as unknown as YahooImageClient,
       events,
+      new DeliveryTimingRepository(database),
       new QuakeMergeService(events, logger),
       new TsunamiService(new TsunamiRepository(database)),
       notifier as unknown as QuakeNotificationService,
@@ -147,7 +148,8 @@ describe("QuakeIngestService", () => {
     await emit(report("DetailScale", KANAGAWA));
     await vi.waitFor(() =>
       expect(notifier.notify).toHaveBeenLastCalledWith(
-        expect.objectContaining({ imageUrl: IMAGE.imageUrl, sourceUrl: IMAGE.detailUrl })
+        expect.objectContaining({ imageUrl: IMAGE.imageUrl, sourceUrl: IMAGE.detailUrl }),
+          undefined
       )
     );
     await new Promise((resolve) => setTimeout(resolve, 20));

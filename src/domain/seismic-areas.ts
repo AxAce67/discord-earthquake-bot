@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { findPackageRoot } from "../utils/package-root.js";
+import { readAsset } from "../utils/package-root.js";
 
 export interface SeismicArea {
   name: string;
@@ -10,8 +9,6 @@ export interface SeismicArea {
   /** Flat longitude and latitude pairs, including holes. */
   rings: number[][];
 }
-
-const readAsset = <T>(name: string): T => JSON.parse(readFileSync(`${findPackageRoot()}/assets/${name}`, "utf8")) as T;
 
 export const SEISMIC_AREAS = readAsset<SeismicArea[]>("map.json");
 

@@ -64,7 +64,7 @@ describe("region filter", () => {
           { name: "岩手県", grade: "major", arrival: { time: null, condition: null }, height: null },
           { name: "福島県", grade: fukushima, arrival: { time: null, condition: null }, height: null }
         ]
-      });
+      }, async () => null);
     const settings = follow(["福島"]);
     expect(notice("watch").isWanted(follow(["長野"]))).toBe(false);
     expect(notice("watch").settledState("none", settings)).toBe("watch");

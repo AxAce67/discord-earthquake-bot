@@ -120,14 +120,6 @@ export interface QuakeImageResult {
   detailUrl: string | null;
 }
 
-export interface YahooListEntry {
-  detailPath: string;
-  occurredAt: number;
-  hypocenterName: string;
-  magnitude: number | null;
-  maxIntensity: number | null;
-}
-
 export interface QuakeSummary {
   id: string;
   occurredAt: number;

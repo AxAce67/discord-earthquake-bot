@@ -15,7 +15,7 @@ export interface Alert {
   message: string;
 }
 
-export type MapRenderer = (event: QuakeEvent, language: Language) => Promise<Buffer | null>;
+export type DrawMap = (language: Language) => Promise<Buffer | null>;
 
 export interface NoticeView {
   message: NoticeMessage;
@@ -32,7 +32,7 @@ export interface Notice {
   canStart: boolean;
   view(language: Language, map?: Buffer | null): NoticeView;
   /** Null when this kind of notice has no map. A failed drawing resolves to null. */
-  drawMap: ((language: Language) => Promise<Buffer | null>) | null;
+  drawMap: DrawMap | null;
   isWanted(settings: GuildQuakeSettings): boolean;
   /** Edits do not ping anyone, so important changes also need a reply. */
   nextAlert(current: AlertState, settings: GuildQuakeSettings): Alert | null;
@@ -62,19 +62,19 @@ function createView(build: (language: Language, hasMap: boolean) => NoticeMessag
 }
 
 /** Draws at most once per language, however many servers use it. */
-function createDrawing(event: QuakeEvent, render: MapRenderer): Notice["drawMap"] {
+function createDrawing(render: DrawMap): DrawMap {
   const maps = new Map<Language, Promise<Buffer | null>>();
   return (language) => {
     let map = maps.get(language);
     if (!map) {
-      map = render(event, language);
+      map = render(language);
       maps.set(language, map);
     }
     return map;
   };
 }
 
-export function createQuakeNotice(event: QuakeEvent, render: MapRenderer): Notice {
+export function createQuakeNotice(event: QuakeEvent, render: DrawMap): Notice {
   const isWarned = hasActiveWarning(event);
 
   return {
@@ -84,7 +84,7 @@ export function createQuakeNotice(event: QuakeEvent, render: MapRenderer): Notic
     isUrgent: event.status === "warning",
     canStart: event.status !== "withdrawn" && event.status !== "cancelled",
     view: createView((language, hasMap) => buildQuakeMessage(event, language, hasMap)),
-    drawMap: canDrawQuakeMap(event) ? createDrawing(event, render) : null,
+    drawMap: canDrawQuakeMap(event) ? createDrawing(render) : null,
     // Shaking is reported before any intensity is known, so the threshold cannot apply to it.
     isWanted: ({ notifyShaking, regions, thresholdIntensity }) => {
       if (event.status === "suspected") {
@@ -113,7 +113,7 @@ export function createQuakeNotice(event: QuakeEvent, render: MapRenderer): Notic
   };
 }
 
-export function createTsunamiNotice(tsunami: TsunamiEvent): Notice {
+export function createTsunamiNotice(tsunami: TsunamiEvent, render: DrawMap): Notice {
   const areasFor = ({ regions }: GuildQuakeSettings) =>
     tsunami.areas.filter(({ name }) => isAreaInRegions(name, regions));
   const settledState = (settings: GuildQuakeSettings): AlertState => {
@@ -132,8 +132,8 @@ export function createTsunamiNotice(tsunami: TsunamiEvent): Notice {
     sourceUrl: null,
     isUrgent: !tsunami.cancelled,
     canStart: !tsunami.cancelled,
-    view: createView((language) => buildTsunamiMessage(tsunami, language)),
-    drawMap: null,
+    view: createView((language, hasMap) => buildTsunamiMessage(tsunami, language, hasMap)),
+    drawMap: tsunami.cancelled ? null : createDrawing(render),
     isWanted: (settings) => settings.notifyTsunami && areasFor(settings).length > 0,
     nextAlert: (current, settings) => {
       if (tsunami.cancelled) {

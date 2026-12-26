@@ -107,6 +107,18 @@ export const en: Texts = {
     unknown: "Pending",
     unknownOrigin: "Under investigation",
     moment: (timestamp) => momentFormat.format(timestamp),
+    badge: (scale) => en.map.scale(scale).join("").replace("Lower", "-").replace("Upper", "+"),
+    legend: "Intensity",
+    coastLegend: "Coasts",
+    height: "Highest expected wave",
+    issued: "Issued (JST)",
+    areaCount: (grade, count) => `${grade}: ${count}`,
+    actions: {
+      major: "Evacuate to high ground now",
+      warning: "Evacuate to high ground now",
+      watch: "Leave the coast",
+      unknown: null
+    },
     scale: (scale) => {
       const [, digit = "?", suffix = ""] = /^Intensity (\d) ?(.*)$/.exec(en.scales[scale ?? 0] ?? "") ?? [];
       return [digit, suffix.replace(" or above (estimated)", "")];

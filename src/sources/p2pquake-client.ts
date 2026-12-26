@@ -4,6 +4,7 @@ import type { AppConfig } from "../config/env.js";
 import type { P2PQuakeMessage } from "../types/p2pquake.js";
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
+const HANDSHAKE_TIMEOUT_MS = 10_000;
 
 export interface P2PQuakeHandlers {
   onMessage: (message: P2PQuakeMessage) => Promise<void>;
@@ -18,7 +19,8 @@ export class P2PQuakeClient {
 
   constructor(
     private readonly config: AppConfig,
-    private readonly logger: pino.Logger
+    private readonly logger: pino.Logger,
+    private readonly handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS
   ) {}
 
   start(handlers: P2PQuakeHandlers): void {
@@ -42,7 +44,7 @@ export class P2PQuakeClient {
 
   private connect(handlers: P2PQuakeHandlers): void {
     this.logger.info({ url: this.config.P2PQUAKE_WS_URL }, "Connecting to P2PQuake websocket");
-    const socket = new WebSocket(this.config.P2PQUAKE_WS_URL);
+    const socket = new WebSocket(this.config.P2PQUAKE_WS_URL, { handshakeTimeout: this.handshakeTimeoutMs });
     this.socket = socket;
 
     socket.on("open", () => {

@@ -2,6 +2,7 @@ import { Client, GatewayIntentBits } from "discord.js";
 import { loadConfig, type AppConfig } from "../config/env.js";
 import { createDatabase, type SqliteDatabase } from "../storage/database.js";
 import {
+  DeliveryTimingRepository,
   GuildSettingsRepository,
   QuakeEventRepository,
   QuakeNotificationRepository,
@@ -15,6 +16,8 @@ import { YahooImageClient } from "../sources/yahoo-image-client.js";
 import { QuakeMergeService } from "../services/quake-merge-service.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
 import { renderQuakeMap } from "../ui/quake-map.js";
+import { renderTsunamiMap } from "../ui/tsunami-map.js";
+import { TimingRecorder } from "../services/delivery-timing.js";
 import { QuakeIngestService } from "../services/quake-ingest-service.js";
 import { TsunamiService } from "../services/tsunami-service.js";
 import { DeliveryFailureReporter } from "../services/delivery-failure-reporter.js";
@@ -45,6 +48,7 @@ export async function createAppContainer(): Promise<AppContainer> {
   const settings = new GuildSettingsRepository(database);
   const events = new QuakeEventRepository(database);
   const notifications = new QuakeNotificationRepository(database);
+  const timings = new DeliveryTimingRepository(database);
   const p2pquakeClient = new P2PQuakeClient(config, logger.child({ source: "p2pquake" }));
   const historyClient = new P2PQuakeHistoryClient(config);
   const jmaClient = new JmaClient(config);
@@ -55,7 +59,8 @@ export async function createAppContainer(): Promise<AppContainer> {
     settings,
     notifications,
     new DeliveryFailureReporter(client, settings, logger.child({ service: "delivery-failure" })),
-    renderQuakeMap,
+    { quake: renderQuakeMap, tsunami: renderTsunamiMap },
+    new TimingRecorder(timings),
     logger.child({ service: "notify" })
   );
   const ingestService = new QuakeIngestService(
@@ -65,6 +70,7 @@ export async function createAppContainer(): Promise<AppContainer> {
     jmaClient,
     yahooClient,
     events,
+    timings,
     mergeService,
     new TsunamiService(new TsunamiRepository(database)),
     notificationService,

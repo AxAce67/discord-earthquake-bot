@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { summarizeAreaIntensities } from "../src/domain/seismic-areas.js";
 import { createTestEvent } from "../src/ui/quake-message.js";
 import { buildQuakeMapSvg, renderQuakeMap } from "../src/ui/quake-map.js";
+import { buildTsunamiMapSvg } from "../src/ui/tsunami-map.js";
 import { quakeEvent } from "./fixtures.js";
 
 const JAPANESE = /[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/;
@@ -38,5 +39,29 @@ describe("quake map", () => {
   it("does not paint remote islands from a prefecture-wide value", () => {
     const svg = buildQuakeMapSvg(quakeEvent({ intensities: { 東京: 30 }, maxIntensity: 30 }), "ja");
     expect(svg?.match(/<path[^>]*fill="#1450f5"/g)).toHaveLength(3);
+  });
+});
+
+describe("tsunami map", () => {
+  const area = (name: string, grade: "major" | "warning" | "watch", height: string) => ({
+    name,
+    grade,
+    height,
+    arrival: { time: null, condition: null }
+  });
+  const build = (areas: ReturnType<typeof area>[], language: "ja" | "en" = "ja") =>
+    buildTsunamiMapSvg({ id: "t", issuedAt: 1, cancelled: false, areas, updatedAt: 1 }, language);
+
+  it("shows the highest grade and wave, and what to do", () => {
+    const svg = build([area("石川県能登", "major", "５ｍ"), area("佐渡", "warning", "３ｍ"), area("富山県", "warning", "３ｍ")]);
+    for (const text of ["すぐ高台へ避難", ">5m<", "津波警報　2地域"]) {
+      expect(svg).toContain(text);
+    }
+    expect(build([area("石川県能登", "major", "巨大"), area("佐渡", "warning", "１０ｍ超")])).toContain(">巨大<");
+  });
+
+  it("leaves no Japanese in English maps and draws nothing for unknown coasts", () => {
+    expect(build([area("石川県能登", "major", "１０ｍ超")], "en")).not.toMatch(JAPANESE);
+    expect(build([area("どこでもない海岸", "watch", "１ｍ")])).toBeNull();
   });
 });

@@ -7,6 +7,7 @@ export interface NoticeMessage {
   embeds: [EmbedBuilder];
 }
 
+export const MAP_FILE_NAME = "map.png";
 export const NEUTRAL_COLOR = 0x868e96;
 export const INFO_COLOR = 0x1c7ed6;
 export const FIELD_LIMIT = 1024;

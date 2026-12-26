@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type pino from "pino";
 import type { AppConfig } from "../config/env.js";
-import { QuakeEventRepository } from "../storage/repositories.js";
+import { QuakeEventRepository, type DeliveryTimingRepository } from "../storage/repositories.js";
 import type {
   P2PQuakeMessage,
   RawEewEvent,
@@ -16,11 +16,13 @@ import { P2PQuakeClient } from "../sources/p2pquake-client.js";
 import { YahooImageClient } from "../sources/yahoo-image-client.js";
 import { KeyedQueue } from "../utils/async.js";
 import { parseP2PQuakeTimestamp } from "../utils/time.js";
+import type { Arrival } from "./delivery-timing.js";
 import { QuakeMergeService, type MergeResult } from "./quake-merge-service.js";
 import { QuakeNotificationService } from "./quake-notification-service.js";
 import { TsunamiService } from "./tsunami-service.js";
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const TIMING_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const SHUTDOWN_GRACE_MS = 5000;
 
@@ -39,6 +41,19 @@ interface ImageLookup {
   touchedAt: number;
 }
 
+const KINDS: Readonly<Record<number, string>> = { 552: "Tsunami", 556: "Warning", 9611: "Shaking" };
+
+function describeArrival(message: P2PQuakeMessage, source: Arrival["source"] = "p2pquake"): Arrival {
+  const issue = "issue" in message ? message.issue : undefined;
+  return {
+    source,
+    kind: KINDS[message.code] ?? (issue && "type" in issue ? issue.type : "Other"),
+    issuedAt: issue ? parseP2PQuakeTimestamp(issue.time) : null,
+    relayedAt: source === "p2pquake" ? parseP2PQuakeTimestamp(message.time) : null,
+    receivedAt: Date.now()
+  };
+}
+
 export class QuakeIngestService {
   private readonly mergeQueue = new KeyedQueue();
   private readonly imageLookups = new Map<string, ImageLookup>();
@@ -47,6 +62,7 @@ export class QuakeIngestService {
   private abortController = new AbortController();
   private timers: NodeJS.Timeout[] = [];
   private isPollingJma = false;
+  private hasPolledJma = false;
 
   constructor(
     private readonly config: AppConfig,
@@ -55,6 +71,7 @@ export class QuakeIngestService {
     private readonly jmaClient: JmaClient,
     private readonly yahooClient: YahooImageClient,
     private readonly events: QuakeEventRepository,
+    private readonly timings: DeliveryTimingRepository,
     private readonly mergeService: QuakeMergeService,
     private readonly tsunamiService: TsunamiService,
     private readonly notificationService: QuakeNotificationService,
@@ -64,7 +81,7 @@ export class QuakeIngestService {
   start(): void {
     this.abortController = new AbortController();
     this.p2pquakeClient.start({
-      onMessage: (message) => this.track(this.handleMessage(message)),
+      onMessage: (message) => this.track(this.handleMessage(message, describeArrival(message))),
       onConnected: () => void this.track(this.catchUp())
     });
     void this.track(this.resumeSuspected());
@@ -108,20 +125,20 @@ export class QuakeIngestService {
     return this.mergeQueue.run("events", task);
   }
 
-  private async handleMessage(message: P2PQuakeMessage): Promise<void> {
+  private async handleMessage(message: P2PQuakeMessage, arrival?: Arrival): Promise<void> {
     if (this.isDuplicate(message.id)) {
       return;
     }
 
     switch (message.code) {
       case 551:
-        return this.handleReport(message as RawP2PQuakeEvent);
+        return this.handleReport(message as RawP2PQuakeEvent, arrival);
       case 552:
-        return this.handleTsunami(message as RawTsunamiEvent);
+        return this.handleTsunami(message as RawTsunamiEvent, arrival);
       case 556:
-        return this.handleWarning(message as RawEewEvent);
+        return this.handleWarning(message as RawEewEvent, arrival);
       case 9611:
-        return this.handleUserquake(message as RawUserquakeEvaluation);
+        return this.handleUserquake(message as RawUserquakeEvaluation, arrival);
     }
   }
 
@@ -179,11 +196,11 @@ export class QuakeIngestService {
     return fetchData();
   }
 
-  private async handleReport(raw: RawP2PQuakeEvent): Promise<void> {
+  private async handleReport(raw: RawP2PQuakeEvent, arrival?: Arrival): Promise<void> {
     if (!raw.earthquake || !raw.issue) {
       return;
     }
-    await this.publishReport(await this.serialized(() => this.mergeService.ingestReport(raw)));
+    await this.publishReport(await this.serialized(() => this.mergeService.ingestReport(raw)), arrival);
   }
 
   /** Covers P2PQuake outages and links each quake to its official event ID. */
@@ -193,6 +210,7 @@ export class QuakeIngestService {
     }
 
     this.isPollingJma = true;
+    const isFirstPoll = !this.hasPolledJma;
     try {
       const threshold = Date.now() - CATCH_UP_WINDOW_MS;
       const isLocated = ({ report }: JmaReport): number => (report.earthquake?.hypocenter?.name ? 1 : 0);
@@ -203,9 +221,11 @@ export class QuakeIngestService {
 
       for (const { key, eventId, report } of reports) {
         if (!this.isDuplicate(key)) {
-          await this.publishReport(await this.serialized(() => this.mergeService.ingestReport(report, "jma", eventId)));
+          const result = await this.serialized(() => this.mergeService.ingestReport(report, "jma", eventId));
+          await this.publishReport(result, isFirstPoll ? undefined : describeArrival(report, "jma"));
         }
       }
+      this.hasPolledJma = true;
     } catch (error) {
       this.logger.warn({ err: error }, "Failed to poll JMA");
     } finally {
@@ -213,27 +233,27 @@ export class QuakeIngestService {
     }
   }
 
-  private async publishReport(result: MergeResult): Promise<void> {
+  private async publishReport(result: MergeResult, arrival?: Arrival): Promise<void> {
     this.startImageLookup(result.event.id);
-    await this.notifyIfChanged(result);
+    await this.notifyIfChanged(result, arrival);
   }
 
-  private async handleTsunami(raw: RawTsunamiEvent): Promise<void> {
+  private async handleTsunami(raw: RawTsunamiEvent, arrival?: Arrival): Promise<void> {
     const tsunami = await this.serialized(() => this.tsunamiService.ingest(raw));
     if (tsunami) {
-      await this.notificationService.notifyTsunami(tsunami);
+      await this.notificationService.notifyTsunami(tsunami, arrival);
     }
   }
 
-  private async handleWarning(raw: RawEewEvent): Promise<void> {
+  private async handleWarning(raw: RawEewEvent, arrival?: Arrival): Promise<void> {
     // Cancellations always apply, however late.
     if (raw.test || (!raw.cancelled && this.isStale(raw.issue.time))) {
       return;
     }
-    await this.notifyIfChanged(await this.serialized(() => this.mergeService.ingestWarning(raw)));
+    await this.notifyIfChanged(await this.serialized(() => this.mergeService.ingestWarning(raw)), arrival);
   }
 
-  private async handleUserquake(raw: RawUserquakeEvaluation): Promise<void> {
+  private async handleUserquake(raw: RawUserquakeEvaluation, arrival?: Arrival): Promise<void> {
     // Zero confidence means too few reports to call it an earthquake.
     if (!(raw.confidence > 0) || this.isStale(raw.started_at)) {
       return;
@@ -242,16 +262,16 @@ export class QuakeIngestService {
     if (result?.isNew) {
       this.scheduleWithdrawal(result.event);
     }
-    await this.notifyIfChanged(result);
+    await this.notifyIfChanged(result, arrival);
   }
 
   private isStale(time: string): boolean {
     return !(Date.now() - parseP2PQuakeTimestamp(time) <= URGENT_MAX_AGE_MS);
   }
 
-  private async notifyIfChanged(result: MergeResult | null): Promise<void> {
+  private async notifyIfChanged(result: MergeResult | null, arrival?: Arrival): Promise<void> {
     if (result?.changed) {
-      await this.notificationService.notify(result.event);
+      await this.notificationService.notify(result.event, arrival);
     }
   }
 
@@ -343,5 +363,6 @@ export class QuakeIngestService {
       }
     }
     await this.serialized(() => this.events.pruneOlderThan(threshold));
+    await this.timings.pruneOlderThan(Date.now() - TIMING_RETENTION_MS);
   }
 }

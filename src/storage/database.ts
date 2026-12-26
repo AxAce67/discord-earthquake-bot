@@ -94,6 +94,19 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
       updated_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS delivery_timings (
+      notice_id TEXT NOT NULL,
+      source TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      issued_at INTEGER,
+      relayed_at INTEGER,
+      received_at INTEGER NOT NULL,
+      first_posted_at INTEGER NOT NULL,
+      last_posted_at INTEGER NOT NULL,
+      map_posted_at INTEGER,
+      posted INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS quake_notifications (
       event_id TEXT NOT NULL,
       guild_id TEXT NOT NULL,
