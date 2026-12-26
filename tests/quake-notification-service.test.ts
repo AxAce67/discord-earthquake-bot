@@ -45,6 +45,7 @@ describe("QuakeNotificationService", () => {
       regions: [],
       notifyShaking: true,
       notifyTsunami: true,
+      notifyOverseas: true,
       mentionRoleId: null,
       mentionThreshold: 45,
       language: "ja",
@@ -323,6 +324,15 @@ describe("QuakeNotificationService", () => {
     const { content, files } = await service.renderQuake(event, "ja");
     expect(content).toContain("神奈川県東部で地震　最大震度3");
     expect(files[0]?.description).toContain("神奈川県東部で地震");
+  });
+
+  it("draws a quake once however many people ask for it", async () => {
+    renderMap.mockResolvedValue(Buffer.from("map"));
+    const event = quakeEvent({ intensities: { 神奈川: 30 } });
+    await Promise.all([service.renderQuake(event, "ja"), service.renderQuake(event, "ja", ["神奈川"])]);
+    expect(renderMap).toHaveBeenCalledTimes(1);
+    await service.renderQuake({ ...event, updatedAt: 2 }, "ja");
+    expect(renderMap).toHaveBeenCalledTimes(2);
   });
 
   describe("role mentions", () => {

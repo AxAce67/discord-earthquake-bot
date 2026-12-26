@@ -28,7 +28,7 @@ describe("QuakeIngestService", () => {
     vi.useRealTimers();
   });
 
-  async function setup(jmaInterval: string, imageDelays: string) {
+  async function setup(jmaInterval: string, imageDelays: string, past: P2PQuakeMessage[] = []) {
     const logger = pino({ enabled: false });
     const database = await createDatabase(":memory:");
     const events = new QuakeEventRepository(database);
@@ -38,7 +38,7 @@ describe("QuakeIngestService", () => {
       fetchReports: vi.fn(async (): Promise<JmaReport[] | null> => [])
     };
     const history = {
-      fetchRecent: vi.fn(async (): Promise<P2PQuakeMessage[]> => []),
+      fetchRecent: vi.fn(async (): Promise<P2PQuakeMessage[]> => past),
       fetchLatestTsunami: vi.fn(async (): Promise<RawTsunamiEvent | null> => null)
     };
     const yahoo = { findImage: vi.fn(async () => NO_IMAGE) };
@@ -72,6 +72,31 @@ describe("QuakeIngestService", () => {
       emit(report("Destination", KANAGAWA, -1, "3"))
     ]);
     expect(await events.listLatest(5)).toHaveLength(1);
+  });
+
+  it("fills an empty database with past quakes without notifying anyone", async () => {
+    const at = (time: string, id: string) => {
+      const message = report("DetailScale", KANAGAWA, 30, id);
+      return { ...message, time: `${time}:02.000`, earthquake: { ...message.earthquake, time: `${time}:00` } };
+    };
+    const past = [at("2026/12/24 10:00", "yesterday"), at("2026/12/10 10:00", "expired"), at("2026/12/25 07:59", "current")];
+    const { events, notifier } = await setup("60000", "60000", past);
+    await vi.waitFor(async () => expect(await events.listLatest(5)).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await events.listLatest(5)).map(({ occurredAt }) => occurredAt)).toEqual([
+      Date.parse("2026-12-24T10:00:00+09:00")
+    ]);
+    expect(notifier.notify).not.toHaveBeenCalled();
+  });
+
+  it("tells an overseas eruption from an earthquake, even when JMA polling sees it too", async () => {
+    const { emit, events, jma } = await setup("5", "60000");
+    const place = { name: "スンダ海峡", latitude: -6.1, longitude: 105.4, depth: -1, magnitude: -1 };
+    const raw = report("Foreign", place, -1);
+    await emit({ ...raw, comments: { freeFormComment: "クラカタウ火山で大規模な噴火が発生しました" } } as P2PQuakeMessage);
+    jma.fetchReports.mockResolvedValue([{ key: "foreign", eventId: "20261225080035", report: { ...raw, id: "jma" } }]);
+    await vi.waitFor(async () => expect(await events.findByJmaEventId("20261225080035")).not.toBeNull());
+    expect((await events.listLatest(5)).map(({ issueType }) => issueType)).toEqual(["Eruption"]);
   });
 
   it("does not throw when a notification fails", async () => {

@@ -28,6 +28,7 @@ describe("repositories", () => {
       regions: ["東京", "沖縄"],
       notifyShaking: false,
       notifyTsunami: false,
+      notifyOverseas: false,
       mentionRoleId: "role",
       mentionThreshold: 50,
       language: "en",

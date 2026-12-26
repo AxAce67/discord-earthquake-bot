@@ -1,4 +1,5 @@
 import type { RequiredPermission } from "../../services/channel-access.js";
+import { OVERSEAS_NAMES } from "./overseas-names.js";
 import { ENGLISH_PLACE_NAMES } from "./place-names.js";
 import type { Texts } from "./ja.js";
 
@@ -29,7 +30,7 @@ export const en: Texts = {
   entry: (label, value) => `**${label}**: ${value}`,
   // Some JMA names contain commas themselves.
   list: (items) => items.join(items.some((item) => item.includes(",")) ? "; " : ", "),
-  place: (name) => ENGLISH_PLACE_NAMES[name] ?? name,
+  place: (name) => ENGLISH_PLACE_NAMES[name] ?? OVERSEAS_NAMES[name] ?? name,
   moment: (timestamp, relative) => `${momentFormat.format(timestamp)} JST (${relative})`,
   label: (label, text) => `[${label}] ${text}`,
   unknown: "Unknown",
@@ -65,12 +66,15 @@ export const en: Texts = {
       }
       return max ? `Earthquake | ${max} | Origin under investigation` : "Earthquake";
     },
+    overseas: (place, magnitude) => `Earthquake: ${place}${magnitude ? ` | ${magnitude}` : ""}`,
+    eruption: (place) => `Large volcanic eruption: ${place}`,
     reports: {
       ScalePrompt: "Seismic Intensity Information",
       Destination: "Earthquake Information",
       ScaleAndDestination: "Information on hypocenter and seismic intensity",
       DetailScale: "Earthquake and Seismic Intensity Information",
-      Foreign: "Distant Earthquake Information"
+      Foreign: "Overseas Earthquake Information",
+      Eruption: "Overseas Eruption Information"
     },
     otherReport: "Earthquake Information",
     magnitude: "Magnitude",
@@ -112,6 +116,20 @@ export const en: Texts = {
     badge: (scale) => en.map.scale(scale).join("").replace("Lower", "-").replace("Upper", "+"),
     legend: "Intensity",
     warningTitle: "Earthquake Early Warning",
+    unconfirmed: "Unconfirmed",
+    shakingTitle: "Shaking detected",
+    mostReports: "Most reports from",
+    alsoReported: (count) => `and ${count} more ${count === 1 ? "prefecture" : "prefectures"}`,
+    detected: "Detected (JST)",
+    waiting: ["This may be a false alarm.", "Waiting for JMA."],
+    japan: "Japan",
+    place: "Place",
+    overseasQuake: "Overseas quake",
+    overseasEruption: "Overseas",
+    eruption: "Large eruption",
+    originMark: "×  Hypocenter",
+    eruptionMark: "×  Eruption",
+    tsunamiInJapan: "Tsunami in Japan",
     warningActions: ["Protect your head", "Get under a table"],
     estimatedTime: "Estimated time (JST)",
     serial: (serial) => `Report #${serial}`,
@@ -149,6 +167,7 @@ export const en: Texts = {
   warning: {
     author: (serial) => `Earthquake Early Warning${serial ? ` #${serial}` : ""}`,
     title: "Watch out for strong tremors",
+    local: (places) => `Includes ${places}`,
     advice: "Protect your head and shelter under a table. Do not rush outside.",
     estimated: (moment) => `Estimated time of the earthquake: ${moment}`,
     areas: "Areas where strong tremors are expected",
@@ -180,6 +199,7 @@ export const en: Texts = {
       unknown: "Watch for further information."
     },
     title: (grade) => `${grade} in effect`,
+    local: (places, grade) => `${places}: ${grade}`,
     issued: (moment) => `Issued ${moment}. Heights and arrival times are estimates.`,
     areaCount: (grade, count) => `${grade} (${count} ${count === 1 ? "area" : "areas"})`,
     others: (count) => ` and ${count} more ${count === 1 ? "area" : "areas"}`,
@@ -238,6 +258,8 @@ export const en: Texts = {
     notifyOption: (threshold) => threshold,
     shaking: "Shaking",
     tsunami: "Tsunami",
+    overseas: "Overseas quakes",
+    overseasNote: "Only with all earthquakes in all of Japan",
     regions: "Regions",
     allRegions: "All of Japan",
     regionNote: "The minimum intensity applies to these regions.",
@@ -248,7 +270,7 @@ export const en: Texts = {
     test: "Send test",
     start: "Start alerts",
     stop: "Stop alerts",
-    more: "Mentions & language",
+    more: "More settings",
     back: "Back",
     mention: "Mention",
     noMention: "None",
@@ -286,6 +308,8 @@ export const en: Texts = {
     chooseChannelFirst: "Choose the channel for alerts first.",
     noQuakes: "No earthquake information has been received yet.",
     recentQuakes: "Recent earthquakes",
+    chooseQuake: "See another earthquake",
+    quakeGone: "This earthquake is no longer stored. Please choose another one.",
     failed: "Something went wrong. Please try again later.",
     deliveryFailed: (guild, reason) =>
       `Earthquake or tsunami information could not be sent to "${guild}".\n${reason}\n\nAfter fixing this, open \`/quake settings\` in the server and use "Send test" to check.`
@@ -306,7 +330,7 @@ export const en: Texts = {
       {
         name: "Commands",
         lines: [
-          "`/quake latest` Show recent earthquakes",
+          "`/quake latest` See recent earthquakes on a map",
           "`/quake status` Show the current settings",
           "`/quake settings` Change the settings (needs Manage Server)",
           "`/quake disable` Turn alerts off (needs Manage Server)"

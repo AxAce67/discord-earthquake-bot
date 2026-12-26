@@ -1,5 +1,4 @@
-import { PREFECTURES } from "../domain/prefectures.js";
-import { isPreliminary } from "../domain/quake-event.js";
+import { isOverseas, isPreliminary } from "../domain/quake-event.js";
 import { SEISMIC_AREAS, type SeismicArea } from "../domain/seismic-areas.js";
 import type { Language, QuakeEvent } from "../types/quake.js";
 import {
@@ -19,6 +18,9 @@ import {
   text,
   type Point
 } from "./map-canvas.js";
+import { buildOverseasMapSvg } from "./overseas-map.js";
+import { PREFECTURE_AREAS } from "./prefecture-areas.js";
+import { buildShakingMapSvg } from "./shaking-map.js";
 import { getTexts, type Texts } from "./texts/index.js";
 import { buildWarningMapSvg } from "./warning-map.js";
 
@@ -26,8 +28,6 @@ const MARGIN = 65;
 const BADGE_RADIUS = 27;
 const MIN_SPAN = 2.4;
 const MAX_SPAN = 17;
-/** In degrees from the main area of a prefecture. The Izu Islands start close to Tokyo. */
-const getIslandDistance = (prefecture: string): number => (prefecture === "東京" ? 0.9 : 1.6);
 /** Weaker areas may fall outside the frame so that the strongest stay large. */
 const FRAMED_STEPS = 3;
 
@@ -53,25 +53,6 @@ interface FeltArea {
   /** False for areas that are only painted along with their prefecture. */
   hasBadge: boolean;
 }
-
-const getSize = ({ rings: [ring = []] }: SeismicArea): number => {
-  let doubled = 0;
-  for (let index = 0; index < ring.length; index += 2) {
-    const next = (index + 2) % ring.length;
-    doubled += (ring[index] ?? 0) * (ring[next + 1] ?? 0) - (ring[next] ?? 0) * (ring[index + 1] ?? 0);
-  }
-  return Math.abs(doubled) / 2;
-};
-
-/** The largest area of each prefecture, and the others without its remote islands. */
-const PREFECTURE_AREAS = new Map(
-  PREFECTURES.map((prefecture, index) => {
-    const areas = SEISMIC_AREAS.filter((area) => area.prefecture === index + 1).sort((a, b) => getSize(b) - getSize(a));
-    const center = areas[0]?.label ?? [0, 0];
-    const isNear = ({ label }: SeismicArea) => Math.hypot(label[0] - center[0], label[1] - center[1]) < getIslandDistance(prefecture);
-    return [prefecture, prefecture === "北海道" ? areas : areas.filter(isNear)] as const;
-  })
-);
 
 function listFeltAreas(event: QuakeEvent): FeltArea[] {
   const isDetailed = Object.keys(event.areaIntensities).length > 0;
@@ -180,14 +161,31 @@ export function buildQuakeMapSvg(event: QuakeEvent, language: Language, isTest =
 }
 
 export function canDrawQuakeMap(event: QuakeEvent): boolean {
-  return event.status === "warning"
-    ? (event.eew?.areas.length ?? 0) > 0
-    : !isPreliminary(event) && Object.keys(event.intensities).length > 0;
+  switch (event.status) {
+    case "warning":
+      return (event.eew?.areas.length ?? 0) > 0;
+    case "suspected":
+      return event.feltAreas.length > 0;
+    default:
+      return (
+        !isPreliminary(event) &&
+        (isOverseas(event.issueType) ? event.latitude !== null && event.longitude !== null : Object.keys(event.intensities).length > 0)
+      );
+  }
 }
 
-/** Returns null when there is no place in Japan to draw. */
+function buildSvg(event: QuakeEvent, language: Language, isTest: boolean): string | null {
+  if (event.status === "warning") {
+    return buildWarningMapSvg(event, language);
+  }
+  if (event.status === "suspected") {
+    return buildShakingMapSvg(event, language);
+  }
+  return isOverseas(event.issueType) ? buildOverseasMapSvg(event, language) : buildQuakeMapSvg(event, language, isTest);
+}
+
+/** Returns null when there is no known place to draw. */
 export async function renderQuakeMap(event: QuakeEvent, language: Language, isTest = false): Promise<Buffer | null> {
-  const svg =
-    event.status === "warning" ? buildWarningMapSvg(event, language) : buildQuakeMapSvg(event, language, isTest);
+  const svg = buildSvg(event, language, isTest);
   return svg ? renderPng(svg) : null;
 }

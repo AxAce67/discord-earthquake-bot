@@ -2,7 +2,7 @@
 
 [日本語](README.md) | English
 
-A Discord bot for earthquake and tsunami alerts in Japan. It posts one message per earthquake and keeps updating it as new information arrives. Messages are in Japanese by default; switch to English under "Mentions & language" ("メンション・言語") in `/quake settings`.
+A Discord bot for earthquake and tsunami alerts in Japan. It posts one message per earthquake and keeps updating it as new information arrives. Messages are in Japanese by default; switch to English under "More settings" ("そのほかの設定") in `/quake settings`.
 
 > [!WARNING]
 > This is an unofficial bot. Information may be delayed, wrong or missing. Always check official sources such as the Japan Meteorological Agency (JMA) before making safety decisions.
@@ -16,9 +16,9 @@ A Discord bot for earthquake and tsunami alerts in Japan. It posts one message p
 - Announces tsunami warnings and advisories, along with changes and cancellations
 - Mentions a role of your choice for strong earthquakes and tsunami warnings
 - Displays messages in Japanese or English
-- Can notify only when the prefectures you choose are affected
+- Can notify only when the prefectures you choose are affected, with the intensity or warning there shown first
 - Recovers information missed while disconnected, and keeps reporting earthquakes from JMA data if P2PQuake goes down
-- Draws maps of areas under an Earthquake Early Warning, intensities and hypocenters, and coasts under tsunami warnings, and updates them with every report (falls back to the Yahoo! JAPAN Weather & Disaster image)
+- Draws maps of areas with many shaking reports, areas under an Earthquake Early Warning, intensities and hypocenters, overseas quakes and eruptions, and coasts under tsunami warnings, and updates them with every report (falls back to the Yahoo! JAPAN Weather & Disaster image)
 - Sends the server owner a direct message, once, when alerts can no longer be delivered
 
 ## Notification stages
@@ -41,9 +41,13 @@ Choose prefectures in `/quake settings` to receive only information that affects
 - Early warnings, tsunami alerts and shaking alerts are sent when their areas include a chosen prefecture.
 - Once a message is posted, it keeps being updated even if later reports no longer match.
 
+### Overseas earthquakes
+
+JMA also announces large earthquakes and eruptions abroad. They are sent when the minimum intensity is "All earthquakes" and no prefectures are chosen. You can turn them off under "More settings" in `/quake settings`.
+
 ### Mentions
 
-Choose a role and an intensity under "Mentions & language" in `/quake settings`. The role is mentioned once when that intensity is reached. Early warnings count as intensity 5 Lower or above. For tsunamis, the role is mentioned for Tsunami Warnings and Major Tsunami Warnings.
+Choose a role and an intensity under "More settings" in `/quake settings`. The role is mentioned once when that intensity is reached. Early warnings count as intensity 5 Lower or above. For tsunamis, the role is mentioned for Tsunami Warnings and Major Tsunami Warnings.
 
 Turn on "Allow anyone to @mention this role" in the role settings. The settings panel shows a warning if it is off.
 
@@ -75,7 +79,7 @@ Invite the bot with the `bot` and `applications.commands` scopes and these permi
 | `/quake disable` | Turn alerts off | Manage Server |
 | `/quake test` | Send a test alert | Manage Server |
 | `/quake status` | Show the current settings | None |
-| `/quake latest` | Show the latest 1 to 5 earthquakes | None |
+| `/quake latest` | Show the latest earthquake on a map, with a menu of other recent ones | None |
 | `/quake help` | Explain how to use the bot and what it sends | None |
 
 ## Configuration
@@ -135,6 +139,7 @@ npm run timings # Time from announcement to post over the last 30 days
 - [JMA multilingual dictionary](https://www.data.jma.go.jp/developer/multilingual.html) (English place names and safety advice, partly adapted)
 - [Yahoo! JAPAN Weather & Disaster](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/) (fallback intensity maps)
 - [JMA GIS data](https://www.data.jma.go.jp/developer/gis.html) and [intensity stations](https://www.data.jma.go.jp/eqev/data/intens-st/) (processed into `assets/`; rebuild with `scripts/build-map-assets.py`)
+- [Natural Earth](https://www.naturalearthdata.com/) (world map, public domain; rebuilt by `scripts/build-world-map.py`)
 - [Noto Sans JP](https://github.com/notofonts/noto-cjk) (map text, SIL Open Font License 1.1)
 
 ## License

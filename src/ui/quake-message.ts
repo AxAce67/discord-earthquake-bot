@@ -1,7 +1,8 @@
 import { EmbedBuilder } from "discord.js";
 import type { EewWarning, Language, QuakeEvent, QuakeSummary } from "../types/quake.js";
-import { createPreliminaryEvent, isPreliminary } from "../domain/quake-event.js";
+import { createPreliminaryEvent, isEruption, isOverseas, isPreliminary } from "../domain/quake-event.js";
 import {
+  INFO_COLOR,
   JMA_QUAKE_URL,
   MAP_FILE_NAME,
   NEUTRAL_COLOR,
@@ -29,7 +30,12 @@ function formatMagnitude(texts: Texts, magnitude: number | null): string {
   return magnitude === null ? texts.unknown : `M${magnitude.toFixed(1)}`;
 }
 
-export function formatQuakeTitle(texts: Texts, { maxIntensity, hypocenterName }: QuakeSummary | QuakeEvent): string {
+export function formatQuakeTitle(texts: Texts, event: QuakeSummary | QuakeEvent): string {
+  const { maxIntensity, hypocenterName, issueType, magnitude } = event;
+  if (isOverseas(issueType) && hypocenterName !== null) {
+    const place = texts.place(hypocenterName);
+    return isEruption(issueType) ? texts.quake.eruption(place) : texts.quake.overseas(place, magnitude === null ? null : formatMagnitude(texts, magnitude));
+  }
   return texts.quake.title(
     hypocenterName === null ? null : texts.place(hypocenterName),
     maxIntensity === null ? null : formatScale(texts, maxIntensity)
@@ -89,11 +95,16 @@ function buildPreliminaryMessage(texts: Texts, event: QuakeEvent, hasMap: boolea
     case "suspected": {
       const { author, title, description, areas, preview } = texts.shaking;
       const felt = texts.list(event.feltAreas.slice(0, MAX_FELT_AREAS).map(texts.place)) || texts.unknown;
-      embed
-        .setAuthor({ name: author })
-        .setTitle(title)
-        .setDescription(`${moment}\n${description}`)
-        .addFields({ name: areas, value: felt });
+      embed.setColor(0x20c997);
+      if (hasMap) {
+        embed.setDescription(description).setImage(`attachment://${MAP_FILE_NAME}`);
+      } else {
+        embed
+          .setAuthor({ name: author })
+          .setTitle(title)
+          .setDescription(`${moment}\n${description}`)
+          .addFields({ name: areas, value: felt });
+      }
       return { content: preview(felt), embeds: [embed] };
     }
     case "withdrawn":
@@ -134,7 +145,7 @@ function buildReportMessage(texts: Texts, event: QuakeEvent, hasMap: boolean): N
   const depth = `${texts.quake.depth} ${formatDepth(texts, event.depthKm)}`;
   const isTsunamiExpected = event.tsunamiStatus === "Watch" || event.tsunamiStatus === "Warning";
   const lines = [
-    tsunami.full,
+    isEruption(event.issueType) ? tsunami.short : tsunami.full,
     formatMoment(texts, event.occurredAt),
     event.magnitude !== null || event.depthKm !== null
       ? `${texts.quake.magnitude} ${formatMagnitude(texts, event.magnitude)}${texts.dot}${depth}`
@@ -149,7 +160,7 @@ function buildReportMessage(texts: Texts, event: QuakeEvent, hasMap: boolean): N
 
   // The content line already works as the headline, so the embed does not repeat it.
   const embed = new EmbedBuilder()
-    .setColor(getScaleColor(event.maxIntensity))
+    .setColor(isOverseas(event.issueType) ? INFO_COLOR : getScaleColor(event.maxIntensity))
     .setDescription(
       [shownLines.join("\n"), intensities, `-# ${texts.sources}: ${formatSources(texts, event, hasMap)}`]
         .filter(Boolean)

@@ -61,7 +61,8 @@ export function fitName(name: string, width: number, largest = 38, smallest = 27
   if (size >= smallest) {
     return { size, lines: [name] };
   }
-  const words = name.includes(" ") ? name.split(" ") : [...name];
+  // Between words, else after a comma, else anywhere but before a small kana.
+  const words = name.includes(" ") ? name.split(" ") : name.includes("、") ? name.split(/(?<=、)/) : name.split(/(?![ァィゥェォッャュョー）])/);
   const separator = name.includes(" ") ? " " : "";
   const splits = words.slice(1).map((_, index) => [
     words.slice(0, index + 1).join(separator),

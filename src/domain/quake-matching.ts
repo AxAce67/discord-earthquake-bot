@@ -1,5 +1,5 @@
 import type { EewWarning, QuakeEvent, QuakeEventDraft } from "../types/quake.js";
-import { isPreliminary } from "../domain/quake-event.js";
+import { isOverseas, isPreliminary } from "../domain/quake-event.js";
 
 export const MATCH_WINDOW_MS = 190_000;
 
@@ -53,7 +53,7 @@ export function matchReport(candidates: QuakeEvent[], draft: QuakeEventDraft): Q
   }
 
   // Overseas quakes never explain a domestic warning or shaking.
-  if (draft.issueType === "Foreign") {
+  if (isOverseas(draft.issueType)) {
     return null;
   }
 
@@ -96,7 +96,7 @@ export function matchWarning(candidates: QuakeEvent[], occurredAt: number, eew: 
     (candidate) =>
       !isPreliminary(candidate) &&
       candidate.eew === null &&
-      candidate.issueType !== "Foreign" &&
+      !isOverseas(candidate.issueType) &&
       Math.abs(candidate.occurredAt - occurredAt) <= WARNING_WINDOW_MS &&
       distanceWithin(candidate, eew, 1.5) !== false
   );
@@ -110,7 +110,7 @@ export function isAlreadyReported(candidates: QuakeEvent[], detectedAt: number):
   return candidates.some(
     (candidate) =>
       candidate.status !== "withdrawn" &&
-      candidate.issueType !== "Foreign" &&
+      !isOverseas(candidate.issueType) &&
       couldBeFeltFrom(candidate.occurredAt, detectedAt)
   );
 }

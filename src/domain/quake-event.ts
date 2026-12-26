@@ -17,6 +17,7 @@ export function createDefaultGuildQuakeSettings(guildId: string): GuildQuakeSett
     regions: [],
     notifyShaking: true,
     notifyTsunami: true,
+    notifyOverseas: true,
     mentionRoleId: null,
     mentionThreshold: WARNING_INTENSITY,
     language: "ja",
@@ -109,12 +110,23 @@ export function getIssueRank(issueType: string | null): number {
       return 4;
     case "Foreign":
       return 5;
-    case "Other":
+    case "Eruption":
       return 6;
+    case "Other":
+      return 7;
     default:
       return 0;
   }
 }
+
+/** JMA reports large eruptions abroad as distant earthquakes, and only the comment tells them apart. */
+function getIssueType({ issue, comments }: RawP2PQuakeEvent): string | null {
+  const isVolcanic = issue?.type === "Foreign" && comments?.freeFormComment?.includes("大規模な噴火");
+  return isVolcanic ? "Eruption" : (issue?.type ?? null);
+}
+
+export const isEruption = (issueType: string | null): boolean => issueType === "Eruption";
+export const isOverseas = (issueType: string | null): boolean => issueType === "Foreign" || isEruption(issueType);
 
 export function isPreliminary(event: Pick<QuakeEvent, "status">): boolean {
   return (
@@ -179,6 +191,7 @@ function mapDraftStatus(issueType: string | null): QuakeEvent["status"] {
     case "Destination":
     case "ScaleAndDestination":
     case "Foreign":
+    case "Eruption":
     case "Other":
       return "detailed";
     default:
@@ -209,7 +222,7 @@ export function createDraftFromRawP2PQuakeEvent(
       ? raw.earthquake.hypocenter.magnitude
       : null;
   const maxIntensity = normalizeScale(raw.earthquake?.maxScale ?? null);
-  const issueType = raw.issue?.type ?? null;
+  const issueType = getIssueType(raw);
 
   return {
     issuedAt: raw.issue?.time ? parseTimestampOrNull(raw.issue.time) : null,

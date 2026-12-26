@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { summarizeAreaIntensities } from "../src/domain/seismic-areas.js";
 import { createTestEvent } from "../src/ui/quake-message.js";
-import { buildQuakeMapSvg, renderQuakeMap } from "../src/ui/quake-map.js";
+import { buildQuakeMapSvg, canDrawQuakeMap, renderQuakeMap } from "../src/ui/quake-map.js";
 import { buildTsunamiMapSvg } from "../src/ui/tsunami-map.js";
+import { buildOverseasMapSvg } from "../src/ui/overseas-map.js";
+import { buildQuakeMessage } from "../src/ui/quake-message.js";
+import { buildShakingMapSvg } from "../src/ui/shaking-map.js";
+import type { QuakeEvent } from "../src/types/quake.js";
 import { buildWarningMapSvg } from "../src/ui/warning-map.js";
 import { quakeEvent } from "./fixtures.js";
 
@@ -92,5 +96,50 @@ describe("early warning map", () => {
   it("leaves no Japanese in English and draws nothing for unknown areas", () => {
     expect(buildWarningMapSvg(warned(["根室地方南部"]), "en")).not.toMatch(JAPANESE);
     expect(buildWarningMapSvg(warned(["どこでもない地域"]), "ja")).toBeNull();
+  });
+});
+
+describe("maps without intensities", () => {
+  const overseas = (overrides: Partial<QuakeEvent> = {}) =>
+    quakeEvent({
+      issueType: "Foreign",
+      status: "detailed",
+      hypocenterName: "パナマ",
+      latitude: 7.5,
+      longitude: -80.8,
+      magnitude: 7.6,
+      maxIntensity: null,
+      tsunamiStatus: "NonEffective",
+      ...overrides
+    });
+
+  it("paints the prefectures with many reports and says that nothing is confirmed", () => {
+    const event = quakeEvent({ status: "suspected", feltAreas: ["神奈川", "東京"] });
+    const svg = buildShakingMapSvg(event, "ja") ?? "";
+    expect(svg).toContain("未確認");
+    expect(svg).toContain("ほか1都道府県");
+    expect(svg).not.toMatch(/最大震度|#ff2800/);
+    expect(buildShakingMapSvg(event, "en")).not.toMatch(JAPANESE);
+    expect(canDrawQuakeMap({ ...event, status: "withdrawn" })).toBe(false);
+  });
+
+  it("draws overseas quakes across the Pacific, with Japan for comparison", () => {
+    const svg = buildOverseasMapSvg(overseas(), "ja") ?? "";
+    const japan = Number(/<circle cx="([\d.]+)"/.exec(svg)?.[1]);
+    const origin = Number(/<path d="M([\d.]+) [\d.]+L[^"]*" stroke="#ffffff"/.exec(svg)?.[1]);
+    expect(origin).toBeGreaterThan(japan);
+    expect(svg).toContain("M7.6");
+    expect(buildOverseasMapSvg(overseas(), "en")).not.toMatch(JAPANESE);
+    expect(canDrawQuakeMap(overseas({ latitude: null }))).toBe(false);
+  });
+
+  it("never calls an eruption an earthquake", () => {
+    const event = overseas({ issueType: "Eruption", magnitude: null, hypocenterName: "スンダ海峡" });
+    for (const hasMap of [true, false]) {
+      const { content, embeds, alt } = buildQuakeMessage(event, "ja", hasMap);
+      expect(content).toContain("スンダ海峡で大規模な噴火");
+      expect(JSON.stringify([content, embeds[0].toJSON().description, alt])).not.toMatch(/地震による|で地震|この地震/);
+    }
+    expect(buildOverseasMapSvg(event, "ja")).not.toContain("震源");
   });
 });

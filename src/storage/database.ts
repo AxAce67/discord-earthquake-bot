@@ -130,6 +130,7 @@ export async function createDatabase(databaseUrl: string): Promise<SqliteDatabas
     notify_shaking: "INTEGER NOT NULL DEFAULT 1",
     regions: "TEXT NOT NULL DEFAULT '[]'",
     notify_tsunami: "INTEGER NOT NULL DEFAULT 1",
+    notify_overseas: "INTEGER NOT NULL DEFAULT 1",
     delivery_failed_at: "INTEGER",
     mention_role_id: "TEXT",
     mention_threshold: "INTEGER NOT NULL DEFAULT 45",

@@ -99,6 +99,8 @@ export class SettingsPanelHandler {
         return { notifyShaking: !current.notifyShaking };
       case PANEL_IDS.tsunami:
         return { notifyTsunami: !current.notifyTsunami };
+      case PANEL_IDS.overseas:
+        return { notifyOverseas: !current.notifyOverseas };
       case PANEL_IDS.mentionRole:
         // The ID of @everyone equals the server ID.
         return { mentionRoleId: value && value !== interaction.guildId ? value : null };

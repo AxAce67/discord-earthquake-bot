@@ -28,6 +28,7 @@ export interface RawP2PQuakeEvent {
   issue?: RawP2PQuakeIssue;
   earthquake?: RawP2PQuakeEarthquake;
   points?: { pref: string; addr?: string; scale: number }[];
+  comments?: { freeFormComment?: string };
 }
 
 export interface RawEewEvent {

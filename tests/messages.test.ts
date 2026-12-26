@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildHelpEmbed } from "../src/ui/help-embed.js";
 import { buildQuakeMessage, buildTestMessage, createTestEvent } from "../src/ui/quake-message.js";
 import { buildTsunamiMessage } from "../src/ui/tsunami-message.js";
+import { describeLocalQuake, describeLocalTsunami } from "../src/ui/local-line.js";
 import { getTexts } from "../src/ui/texts/index.js";
 import { parseTsunamiAreas } from "../src/domain/tsunami.js";
 import { createDefaultGuildQuakeSettings } from "../src/domain/quake-event.js";
@@ -172,5 +173,52 @@ describe("English display", () => {
       const { components } = part.toJSON();
       return components.map((item) => ("options" in item ? item.options?.map(({ label }) => label) : "label" in item && item.label));
     }))).not.toMatch(JAPANESE);
+  });
+});
+
+describe("line for the chosen regions", () => {
+  const intensities = { 北海道: 50, 東京: 30, 千葉: 20, 埼玉: 10, 神奈川: 30 };
+
+  it("puts the chosen regions first, strongest first", () => {
+    const describe = (regions: string[]) => describeLocalQuake(quakeEvent({ intensities }), "ja", regions);
+    expect(describe(["千葉", "東京"])).toBe("東京 震度3、千葉 震度2");
+    expect(describe(["埼玉", "千葉", "東京", "神奈川"])).toBe("東京 震度3、神奈川 震度3、千葉 震度2ほか1地域");
+    expect(describe([])).toBeNull();
+    expect(describe(["沖縄"])).toBeNull();
+  });
+
+  it("names the warned regions without an intensity", () => {
+    const eew = {
+      eventId: "1",
+      serial: 1,
+      issuedAt: 1,
+      cancelled: false,
+      hypocenterName: null,
+      latitude: null,
+      longitude: null,
+      areas: [{ pref: "北海道道東", name: "根室地方南部" }]
+    };
+    const event = quakeEvent({ status: "warning", eew });
+    expect(describeLocalQuake(event, "ja", ["東京", "北海道"])).toBe("北海道も対象です");
+    expect(describeLocalQuake(event, "en", ["北海道"])).toBe("Includes Hokkaido");
+  });
+
+  it("shows the grade that applies to the chosen regions", () => {
+    const area = (name: string, grade: "warning" | "watch") => ({
+      name,
+      grade,
+      height: null,
+      arrival: { time: null, condition: null }
+    });
+    const wave = {
+      id: "t",
+      issuedAt: 1,
+      cancelled: false,
+      areas: [area("石川県能登", "warning"), area("秋田県", "watch")],
+      updatedAt: 1
+    };
+    expect(describeLocalTsunami(wave, "ja", ["秋田"])).toBe("秋田県に津波注意報");
+    expect(describeLocalTsunami(wave, "ja", ["秋田", "石川"])).toBe("石川県能登に津波警報");
+    expect(describeLocalTsunami({ ...wave, cancelled: true }, "ja", ["秋田"])).toBeNull();
   });
 });

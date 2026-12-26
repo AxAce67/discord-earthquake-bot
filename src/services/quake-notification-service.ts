@@ -41,6 +41,7 @@ interface Reply {
   mentions: boolean;
 }
 
+const RECENT_MAPS = 20;
 const ALT_LIMIT = 1024;
 const mapFiles = (map: Buffer | null, { alt, content }: NoticeMessage) =>
   map ? [{ attachment: map, name: MAP_FILE_NAME, description: (alt ?? content).replaceAll("*", "").slice(0, ALT_LIMIT) }] : [];
@@ -67,6 +68,7 @@ function withMention(content: string, { mentionRoleId }: GuildQuakeSettings, men
 
 export class QuakeNotificationService {
   private readonly publishQueue = new KeyedQueue();
+  private readonly recentMaps = new Map<string, Promise<Buffer | null>>();
   private readonly followUps = new Set<Promise<void>>();
   private readonly deliveries = new DeliveryQueue<Delivery>(
     DELIVERY_CONCURRENCY,
@@ -105,11 +107,30 @@ export class QuakeNotificationService {
   }
 
   /** The message as servers see it, for replying to a command. */
-  async renderQuake(event: QuakeEvent, language: Language) {
+  async renderQuake(event: QuakeEvent, language: Language, regions: string[] = []) {
     const { drawMap, view } = this.createNotice(event);
-    const map = (await drawMap?.(language)) ?? null;
-    const { message } = view(language, map);
+    const map = (drawMap && (await this.drawOnce(`${event.id}:${event.updatedAt}:${language}`, () => drawMap(language)))) ?? null;
+    const { message } = view({ language, regions }, map);
     return { ...message, files: mapFiles(map, message) };
+  }
+
+  /** Many people ask for the same quake at once. */
+  private async drawOnce(key: string, draw: () => Promise<Buffer | null>): Promise<Buffer | null> {
+    const recent = this.recentMaps.get(key);
+    if (recent) {
+      return recent;
+    }
+    const drawing = draw();
+    this.recentMaps.set(key, drawing);
+    const [oldest] = this.recentMaps.keys();
+    if (oldest !== undefined && this.recentMaps.size > RECENT_MAPS) {
+      this.recentMaps.delete(oldest);
+    }
+    const map = await drawing;
+    if (!map) {
+      this.recentMaps.delete(key);
+    }
+    return map;
   }
 
   private createNotice(event: QuakeEvent): Notice {
@@ -220,7 +241,7 @@ export class QuakeNotificationService {
     if (drawing && drawn === undefined && !isFollowUp) {
       this.followUpWhenDrawn(drawing, delivery);
     }
-    const { message, fingerprint } = notice.view(language, map);
+    const { message, fingerprint } = notice.view(settings, map);
     if (isSameChannel && existing.lastRenderHash === fingerprint) {
       return;
     }

@@ -9,6 +9,9 @@ import {
 } from "discord.js";
 import { QuakeCommandHandler, quakeCommands } from "../src/commands/quake-command-handler.js";
 import { SettingsPanelHandler } from "../src/commands/settings-panel-handler.js";
+import { LATEST_MENU_ID, LatestQuakesHandler } from "../src/commands/latest-quakes-handler.js";
+import type { QuakeEvent } from "../src/types/quake.js";
+import { quakeEvent } from "./fixtures.js";
 import { PREFECTURES } from "../src/domain/prefectures.js";
 import { findProblems } from "../src/services/channel-access.js";
 import { QuakeConfigService } from "../src/services/quake-config-service.js";
@@ -29,14 +32,19 @@ describe("commands and settings panel", () => {
   let commands: QuakeCommandHandler;
   let panel: SettingsPanelHandler;
   let botPermissions: bigint;
+  let events: QuakeEventRepository;
+  let latest: LatestQuakesHandler;
   const sendTestNotification = vi.fn(async () => undefined);
+  const renderQuake = vi.fn(async ({ id }: QuakeEvent) => ({ content: id, embeds: [], files: [] }));
 
   beforeEach(async () => {
     const database = await createDatabase(":memory:");
     config = new QuakeConfigService(new GuildSettingsRepository(database));
-    const notifications = { sendTestNotification } as unknown as QuakeNotificationService;
+    const notifications = { sendTestNotification, renderQuake } as unknown as QuakeNotificationService;
     panel = new SettingsPanelHandler(config, notifications);
-    commands = new QuakeCommandHandler(config, new QuakeEventRepository(database), notifications, panel);
+    events = new QuakeEventRepository(database);
+    latest = new LatestQuakesHandler(config, events, notifications);
+    commands = new QuakeCommandHandler(config, notifications, panel, latest);
     botPermissions = BOT_PERMISSIONS;
     sendTestNotification.mockClear();
   });
@@ -102,6 +110,28 @@ describe("commands and settings panel", () => {
 
   it.each(["status", "latest", "help"])("leaves %s open to everyone", async (subcommand) => {
     expect(await command(subcommand, 0n)).not.toContain("サーバー管理");
+  });
+
+  it("lets anyone browse recent quakes, even after one was deleted", async () => {
+    const save = (id: string, minute: number) =>
+      events.save(quakeEvent({ id, temporaryEventKey: id, status: "final", occurredAt: minute * 60_000 }));
+    await save("old", 1);
+    await save("new", 2);
+    expect(await command("latest", 0n)).toBe("new");
+
+    const choose = async (value: string) => {
+      const { interaction, messages } = base(0n);
+      const handled = await latest.handle({
+        ...interaction,
+        customId: LATEST_MENU_ID,
+        values: [value],
+        isStringSelectMenu: () => true
+      } as unknown as MessageComponentInteraction);
+      expect(handled).toBe(true);
+      return messages.join();
+    };
+    expect(await choose("old")).toBe("old");
+    expect(await choose("gone")).toContain("もう残っていません");
   });
 
   it("sets up the channel only when the bot can post there", async () => {

@@ -32,6 +32,7 @@ const URGENT_MAX_AGE_MS = 3 * 60 * 1000;
 const CATCH_UP_WINDOW_MS = 15 * 60 * 1000;
 const TSUNAMI_CATCH_UP_WINDOW_MS = 24 * 60 * 60 * 1000;
 const CATCH_UP_LIMIT = 50;
+const BACKFILL_LIMIT = 100;
 const CATCH_UP_RETRY_DELAYS_MS = [2000, 10_000];
 const SEEN_IDS_LIMIT = 1000;
 
@@ -85,6 +86,7 @@ export class QuakeIngestService {
       onConnected: () => void this.track(this.catchUp())
     });
     void this.track(this.resumeSuspected());
+    void this.track(this.backfill());
     this.repeat(() => this.pollJma(), this.config.JMA_POLL_INTERVAL_MS);
     this.repeat(() => this.prune(), PRUNE_INTERVAL_MS);
   }
@@ -182,6 +184,23 @@ export class QuakeIngestService {
         })
       )
     ]);
+  }
+
+  /** Gives a new installation something to show for /quake latest, without notifying anyone. */
+  private async backfill(): Promise<void> {
+    if ((await this.events.listLatest(1)).length > 0) {
+      return;
+    }
+    const now = Date.now();
+    const reports = (await this.withRetries(() => this.historyClient.fetchRecent([551], BACKFILL_LIMIT)))
+      .map((message) => ({ message: message as RawP2PQuakeEvent, time: parseP2PQuakeTimestamp(message.time) }))
+      // Newer ones are caught up with, which does notify.
+      .filter(({ message, time }) => message.earthquake && message.issue && time < now - CATCH_UP_WINDOW_MS && time > now - RETENTION_MS)
+      .sort((a, b) => a.time - b.time);
+    for (const { message } of reports) {
+      await this.serialized(() => this.mergeService.ingestReport(message));
+    }
+    this.logger.info({ count: reports.length }, "Stored past quakes");
   }
 
   private async withRetries<T>(fetchData: () => Promise<T>): Promise<T> {

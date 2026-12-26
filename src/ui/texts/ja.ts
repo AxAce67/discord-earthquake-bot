@@ -61,12 +61,15 @@ export const ja = {
       }
       return scale ? `最大${scale}の地震　震源は調査中` : "地震が発生";
     },
+    overseas: (place: string, magnitude: string | null) => `${place}で地震${magnitude ? `　${magnitude}` : ""}`,
+    eruption: (place: string) => `${place}で大規模な噴火`,
     reports: {
       ScalePrompt: "震度速報",
       Destination: "震源に関する情報",
       ScaleAndDestination: "震源・震度に関する情報",
       DetailScale: "震源・震度情報",
-      Foreign: "遠地地震に関する情報"
+      Foreign: "海外の地震情報",
+      Eruption: "海外の噴火情報"
     } as Readonly<Record<string, string>>,
     otherReport: "地震情報",
     magnitude: "規模",
@@ -108,6 +111,20 @@ export const ja = {
     badge: (scale: number) => ja.map.scale(scale).join("").replace("以上", ""),
     legend: "震度",
     warningTitle: "緊急地震速報",
+    unconfirmed: "未確認",
+    shakingTitle: "揺れを検知",
+    mostReports: "報告がいちばん多い地域",
+    alsoReported: (count: number) => `ほか${count}都道府県`,
+    detected: "検知",
+    waiting: ["誤検知の場合があります", "気象庁の発表で更新します"],
+    japan: "日本",
+    place: "場所",
+    overseasQuake: "海外の地震",
+    overseasEruption: "海外の噴火",
+    eruption: "大規模な噴火",
+    originMark: "×　震源",
+    eruptionMark: "×　噴火した場所",
+    tsunamiInJapan: "日本の津波",
     warningActions: ["頭を守って", "机の下へ"],
     estimatedTime: "推定される発生時刻",
     serial: (serial: number) => `第${serial}報`,
@@ -148,6 +165,7 @@ export const ja = {
     advice: "頭を守り、丈夫な机の下などに隠れてください。あわてて外に飛び出さないでください。",
     estimated: (moment: string) => `${moment}に地震が発生したと推定`,
     areas: "強い揺れなどが予想される地域",
+    local: (places: string) => `${places}も対象です`,
     hypocenter: "推定される震源",
     preview: (place: string | null) => `⚠️【緊急地震速報】強い揺れに警戒${place ? `　${place}で地震` : ""}`,
     alert: "⚠️ **緊急地震速報（警報）が発表されました。強い揺れに警戒してください。**"
@@ -175,6 +193,7 @@ export const ja = {
       unknown: "今後の情報に注意してください。"
     } as Readonly<Record<TsunamiGrade, string>>,
     title: (grade: string) => `${grade}が発表されています`,
+    local: (places: string, grade: string) => `${places}に${grade}`,
     issued: (moment: string) => `${moment}の発表。予想される高さと到達時刻は目安です。`,
     areaCount: (grade: string, count: number) => `${grade}（${count}地域）`,
     others: (count: number) => `ほか${count}地域`,
@@ -226,6 +245,8 @@ export const ja = {
     notifyOption: (threshold: string) => `${threshold}を通知`,
     shaking: "揺れの検知",
     tsunami: "津波",
+    overseas: "海外の地震",
+    overseasNote: "「すべての地震」・全国のときだけ",
     regions: "対象の地域",
     allRegions: "全国",
     regionNote: "「通知する震度」は、この地域の震度で判定します。",
@@ -236,7 +257,7 @@ export const ja = {
     test: "テスト送信",
     start: "通知を始める",
     stop: "通知を止める",
-    more: "メンション・言語",
+    more: "そのほかの設定",
     back: "戻る",
     mention: "メンション",
     noMention: "なし",
@@ -274,6 +295,8 @@ export const ja = {
     chooseChannelFirst: "先に通知先のチャンネルを選んでください。",
     noQuakes: "まだ地震情報を受け取っていません。",
     recentQuakes: "最近の地震",
+    chooseQuake: "ほかの地震を見る",
+    quakeGone: "この地震の情報は、もう残っていません。ほかの地震を選んでください。",
     failed: "処理に失敗しました。時間をおいて、もう一度お試しください。",
     deliveryFailed: (guild: string, reason: string) =>
       `「${guild}」に地震や津波の情報を送れませんでした。\n${reason}\n\n直したら、サーバーで \`/quake settings\` を開き、「テスト送信」で確認してください。`
@@ -294,7 +317,7 @@ export const ja = {
       {
         name: "コマンド",
         lines: [
-          "`/quake latest`　最近の地震を見る",
+          "`/quake latest`　最近の地震を地図で見る",
           "`/quake status`　今の設定を見る",
           "`/quake settings`　設定を変える（要「サーバー管理」権限）",
           "`/quake disable`　通知を止める（要「サーバー管理」権限）"

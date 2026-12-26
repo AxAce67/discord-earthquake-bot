@@ -10,6 +10,7 @@ export type GuildSettingsChanges = Partial<
     | "regions"
     | "notifyShaking"
     | "notifyTsunami"
+    | "notifyOverseas"
     | "mentionRoleId"
     | "mentionThreshold"
     | "language"

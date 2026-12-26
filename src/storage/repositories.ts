@@ -39,6 +39,7 @@ function mapSettings(row: Record<string, unknown>): GuildQuakeSettings {
     regions: parseJson<string[]>(row.regions, []),
     notifyShaking: Number(row.notify_shaking) === 1,
     notifyTsunami: Number(row.notify_tsunami) === 1,
+    notifyOverseas: Number(row.notify_overseas) === 1,
     mentionRoleId: toNullableString(row.mention_role_id),
     mentionThreshold: Number(row.mention_threshold),
     language: row.language === "en" ? "en" : "ja",
@@ -139,12 +140,13 @@ export class GuildSettingsRepository {
         regions,
         notify_shaking,
         notify_tsunami,
+        notify_overseas,
         mention_role_id,
         mention_threshold,
         language,
         image_mode,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(guild_id) DO UPDATE SET
         enabled = excluded.enabled,
         channel_id = excluded.channel_id,
@@ -152,6 +154,7 @@ export class GuildSettingsRepository {
         regions = excluded.regions,
         notify_shaking = excluded.notify_shaking,
         notify_tsunami = excluded.notify_tsunami,
+        notify_overseas = excluded.notify_overseas,
         mention_role_id = excluded.mention_role_id,
         mention_threshold = excluded.mention_threshold,
         language = excluded.language,
@@ -165,6 +168,7 @@ export class GuildSettingsRepository {
       JSON.stringify(settings.regions),
       settings.notifyShaking ? 1 : 0,
       settings.notifyTsunami ? 1 : 0,
+      settings.notifyOverseas ? 1 : 0,
       settings.mentionRoleId,
       settings.mentionThreshold,
       settings.language,

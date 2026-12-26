@@ -21,6 +21,8 @@ export interface GuildQuakeSettings {
   regions: string[];
   notifyShaking: boolean;
   notifyTsunami: boolean;
+  /** Only applies while every quake in Japan is followed too. */
+  notifyOverseas: boolean;
   mentionRoleId: string | null;
   mentionThreshold: number;
   language: Language;

@@ -25,6 +25,7 @@ import { HealthServer } from "../services/health-server.js";
 import { DeliveryFailureReporter } from "../services/delivery-failure-reporter.js";
 import { QuakeConfigService } from "../services/quake-config-service.js";
 import { QuakeCommandHandler } from "../commands/quake-command-handler.js";
+import { LatestQuakesHandler } from "../commands/latest-quakes-handler.js";
 import { SettingsPanelHandler } from "../commands/settings-panel-handler.js";
 import { InteractionHandler } from "../interactions/interaction-handler.js";
 
@@ -82,11 +83,13 @@ export async function createAppContainer(): Promise<AppContainer> {
   );
   const configService = new QuakeConfigService(settings);
   const settingsPanel = new SettingsPanelHandler(configService, notificationService);
-  const commandHandler = new QuakeCommandHandler(configService, events, notificationService, settingsPanel);
+  const latestQuakes = new LatestQuakesHandler(configService, events, notificationService);
+  const commandHandler = new QuakeCommandHandler(configService, notificationService, settingsPanel, latestQuakes);
   const interactionHandler = new InteractionHandler(
     client,
     commandHandler,
     settingsPanel,
+    latestQuakes,
     logger.child({ service: "interaction" })
   );
 

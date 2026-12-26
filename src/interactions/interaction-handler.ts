@@ -1,6 +1,7 @@
 import type pino from "pino";
-import { Locale, MessageFlags, type Client, type Interaction } from "discord.js";
+import { Locale, MessageFlags, type Client, type Interaction, type MessageComponentInteraction } from "discord.js";
 import { QuakeCommandHandler } from "../commands/quake-command-handler.js";
+import { LatestQuakesHandler } from "../commands/latest-quakes-handler.js";
 import { getTexts } from "../ui/texts/index.js";
 import { SettingsPanelHandler } from "../commands/settings-panel-handler.js";
 
@@ -11,6 +12,7 @@ export class InteractionHandler {
     private readonly client: Client,
     private readonly commandHandler: QuakeCommandHandler,
     private readonly settingsPanel: SettingsPanelHandler,
+    private readonly latestQuakes: LatestQuakesHandler,
     private readonly logger: pino.Logger
   ) {}
 
@@ -23,7 +25,7 @@ export class InteractionHandler {
       try {
         await (interaction.isChatInputCommand()
           ? this.commandHandler.handle(interaction)
-          : this.settingsPanel.handle(interaction));
+          : this.handleComponent(interaction));
       } catch (error) {
         const name = interaction.isChatInputCommand() ? interaction.commandName : interaction.customId;
         this.logger.error({ err: error, name }, "Interaction failed");
@@ -36,5 +38,11 @@ export class InteractionHandler {
         }
       }
     });
+  }
+
+  private async handleComponent(interaction: MessageComponentInteraction): Promise<void> {
+    if (!(await this.settingsPanel.handle(interaction))) {
+      await this.latestQuakes.handle(interaction);
+    }
   }
 }

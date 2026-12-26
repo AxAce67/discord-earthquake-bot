@@ -1,5 +1,4 @@
 import {
-  EmbedBuilder,
   InteractionContextType,
   Locale,
   MessageFlags,
@@ -10,14 +9,12 @@ import {
 } from "discord.js";
 import { checkChannelAccess, findProblems } from "../services/channel-access.js";
 import { QuakeConfigService } from "../services/quake-config-service.js";
-import { QuakeEventRepository } from "../storage/repositories.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
 import type { Language } from "../types/quake.js";
-import { INFO_COLOR } from "../ui/format.js";
 import { getTexts, type Texts } from "../ui/texts/index.js";
 import { buildHelpEmbed } from "../ui/help-embed.js";
-import { formatQuakeDetails, formatQuakeTitle } from "../ui/quake-message.js";
 import { buildSettingsEmbed } from "../ui/settings-panel.js";
+import { LatestQuakesHandler } from "./latest-quakes-handler.js";
 import { SettingsPanelHandler } from "./settings-panel-handler.js";
 
 const EPHEMERAL_FLAG = MessageFlags.Ephemeral as const;
@@ -66,9 +63,9 @@ export const quakeCommands = [buildQuakeCommand().toJSON()];
 export class QuakeCommandHandler {
   constructor(
     private readonly configService: QuakeConfigService,
-    private readonly events: QuakeEventRepository,
     private readonly notificationService: QuakeNotificationService,
-    private readonly settingsPanel: SettingsPanelHandler
+    private readonly settingsPanel: SettingsPanelHandler,
+    private readonly latestQuakes: LatestQuakesHandler
   ) {}
 
   async handle(interaction: ChatInputCommandInteraction): Promise<boolean> {
@@ -116,7 +113,7 @@ export class QuakeCommandHandler {
         await interaction.reply({ embeds: [buildHelpEmbed(texts)], flags: EPHEMERAL_FLAG });
         return true;
       case "latest":
-        await this.handleLatest(interaction, settings.language);
+        await this.latestQuakes.open(interaction);
         return true;
       default:
         return false;
@@ -147,31 +144,5 @@ export class QuakeCommandHandler {
         ? texts.replies.testSent(`<#${interaction.channelId}>`)
         : texts.describeChannelProblem(access.problem)
     });
-  }
-
-  private async handleLatest(interaction: ChatInputCommandInteraction, language: Language): Promise<void> {
-    const texts = getTexts(language);
-    const count = interaction.options.getInteger("count") ?? 1;
-    const events = await this.events.listLatest(count);
-    const [latest] = events;
-    if (!latest) {
-      await interaction.reply({ content: texts.replies.noQuakes, flags: EPHEMERAL_FLAG });
-      return;
-    }
-
-    const detail = count === 1 ? await this.events.findById(latest.id) : null;
-    if (detail) {
-      await interaction.deferReply({ flags: EPHEMERAL_FLAG });
-      await interaction.editReply(await this.notificationService.renderQuake(detail, language));
-      return;
-    }
-
-    const embed = new EmbedBuilder()
-      .setTitle(texts.replies.recentQuakes)
-      .setColor(INFO_COLOR)
-      .addFields(
-        events.map((event) => ({ name: formatQuakeTitle(texts, event), value: formatQuakeDetails(texts, event) }))
-      );
-    await interaction.reply({ embeds: [embed], flags: EPHEMERAL_FLAG });
   }
 }
