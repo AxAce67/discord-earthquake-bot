@@ -7,7 +7,7 @@ export const HEIGHT = 675;
 export const PANEL = 400;
 export const PANEL_INNER = PANEL - 64;
 export const MAP_WIDTH = WIDTH - PANEL;
-const LEGEND_HEIGHT = 58;
+const LEGEND_HEIGHT = 72;
 export const MAP_HEIGHT = HEIGHT - LEGEND_HEIGHT;
 
 const SEA = "#18202c";
@@ -117,22 +117,22 @@ export function drawLand(projection: Projection, getFill: (areaName: string) => 
   }).join("");
 }
 
-function drawLegend(title: string, items: readonly LegendItem[]): string {
-  const start = PANEL + 24 + measure(title) * 19 + 18;
+function drawLegend(title: string | undefined, items: readonly LegendItem[]): string {
+  const start = PANEL + 20 + (title ? measure(title) * 25 + 16 : 0);
   const gap = 6;
   const width = (WIDTH - 20 - start + gap) / items.length - gap;
   const chips = items.map(({ label, fill, text: color, isCurrent }, index) => {
     const x = start + index * (width + gap);
-    const size = Math.min(20, (width - 12) / measure(label));
+    const size = Math.min(27, (width - 10) / measure(label));
     return (
-      `<rect x="${x}" y="${MAP_HEIGHT + 12}" width="${width}" height="34" rx="7" fill="${fill}"` +
+      `<rect x="${x}" y="${MAP_HEIGHT + 12}" width="${width}" height="48" rx="8" fill="${fill}"` +
       `${isCurrent ? ' stroke="#ffffff" stroke-width="3.5"' : ""}/>` +
-      text(x + width / 2, MAP_HEIGHT + 36, size, label, { fill: color, bold: true, middle: true })
+      text(x + width / 2, MAP_HEIGHT + 36 + size * 0.36, size, label, { fill: color, bold: true, middle: true })
     );
   });
   return (
     `<rect x="${PANEL}" y="${MAP_HEIGHT}" width="${MAP_WIDTH}" height="${LEGEND_HEIGHT}" fill="${PANEL_COLOR}"/>` +
-    text(PANEL + 24, MAP_HEIGHT + 36, 19, title, { fill: MUTED }) +
+    (title ? text(PANEL + 20, MAP_HEIGHT + 45, 25, title, { fill: MUTED }) : "") +
     chips.join("")
   );
 }
@@ -140,7 +140,7 @@ function drawLegend(title: string, items: readonly LegendItem[]): string {
 export function composeImage(parts: {
   map: string;
   panel: string;
-  legend: { title: string; items: readonly LegendItem[] };
+  legend: { title?: string; items: readonly LegendItem[] };
   banner?: string | undefined;
 }): string {
   const banner = parts.banner

@@ -26,6 +26,47 @@ describe("buildTsunamiMessage", () => {
   });
 });
 
+describe("messages with a map", () => {
+  it("keeps every warned area, its height and its arrival, without repeating the map", () => {
+    const raw = tsunami(5, "Warning");
+    const [area] = parseTsunamiAreas(raw);
+    const areas = ["富山県", "佐渡"].map((name) => ({ ...area!, name }));
+    const wave = { id: "t", issuedAt: 1, cancelled: false, areas, updatedAt: 1 };
+    const short = buildTsunamiMessage(wave, "ja", true);
+    const embed = short.embeds[0].toJSON();
+    expect(embed.description).toContain("**津波警報（2地域）**\n**3m・25日 8:40ごろ**　富山県、佐渡");
+    expect(embed.title).toBeUndefined();
+    expect(short.content).toContain("避難");
+    expect(buildTsunamiMessage(wave, "ja").embeds[0].toJSON().title).toContain("津波警報");
+  });
+
+  it("lists the earliest arrival for advisories", () => {
+    const at = (name: string, time: string) => ({
+      name,
+      grade: "watch" as const,
+      height: "１ｍ",
+      arrival: { time: Date.parse(time), condition: null }
+    });
+    const areas = [at("秋田県", "2026-12-25T08:50:00+09:00"), at("山形県", "2026-12-25T08:40:00+09:00")];
+    const wave = { id: "t", issuedAt: 1, cancelled: false, areas, updatedAt: 1 };
+    expect(buildTsunamiMessage(wave, "ja", true).embeds[0].toJSON().description).toContain(
+      "秋田県、山形県\n早い所で25日 8:40ごろ"
+    );
+  });
+
+  it("shortens quake reports but never drops a tsunami warning", () => {
+    const intensities = { 北海道: 50, 青森: 40, 宮城: 30, 秋田: 20, 群馬: 10 };
+    const build = (tsunamiStatus: string) =>
+      buildQuakeMessage(quakeEvent({ tsunamiStatus, intensities, magnitude: 7.2 }), "ja", true);
+    const { embeds, alt } = build("None");
+    const { description } = embeds[0].toJSON();
+    expect(description).toContain("**震度3**　宮城\n**震度2以下**　秋田、群馬");
+    expect(description).not.toContain("M7.2");
+    expect(alt).toContain("M7.2");
+    expect(build("Warning").embeds[0].toJSON().description).toContain("海岸や川沿いから離れてください");
+  });
+});
+
 describe("buildQuakeMessage", () => {
   const summarize = (overrides: Parameters<typeof quakeEvent>[0]) => {
     const { content, embeds } = buildQuakeMessage(quakeEvent(overrides), "ja");
@@ -102,10 +143,13 @@ describe("English display", () => {
       buildQuakeMessage(quakeEvent({ status: "suspected", feltAreas: ["東京"] }), "en"),
       buildTsunamiMessage(wave, "en"),
       buildTsunamiMessage({ ...wave, cancelled: true }, "en"),
-      buildTestMessage(createTestEvent("en"), "en")
+      buildTestMessage(createTestEvent("en"), "en"),
+      buildQuakeMessage(quake, "en", true),
+      buildQuakeMessage(quakeEvent({ status: "warning", eew }), "en", true),
+      buildTsunamiMessage(wave, "en", true)
     ];
-    for (const { content, embeds } of messages) {
-      expect(JSON.stringify([content, embeds[0].toJSON()])).not.toMatch(JAPANESE);
+    for (const { content, embeds, alt } of messages) {
+      expect(JSON.stringify([content, embeds[0].toJSON(), alt])).not.toMatch(JAPANESE);
     }
     expect(messages[0]?.content).toContain("Eastern Kanagawa Prefecture | Max intensity 3");
     expect(JSON.stringify(messages[3]?.embeds[0].toJSON())).toContain("3 m · Dec 25, 8:40");

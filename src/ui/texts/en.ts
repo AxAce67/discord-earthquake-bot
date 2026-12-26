@@ -27,7 +27,8 @@ export const en: Texts = {
   gap: " | ",
   dot: " · ",
   entry: (label, value) => `**${label}**: ${value}`,
-  list: (items) => items.join(", "),
+  // Some JMA names contain commas themselves.
+  list: (items) => items.join(items.some((item) => item.includes(",")) ? "; " : ", "),
   place: (name) => ENGLISH_PLACE_NAMES[name] ?? name,
   moment: (timestamp, relative) => `${momentFormat.format(timestamp)} JST (${relative})`,
   label: (label, text) => `[${label}] ${text}`,
@@ -54,6 +55,7 @@ export const en: Texts = {
     70: "Intensity 7"
   },
   unknownScale: "Unknown intensity",
+  orBelow: (scale) => `${scale} or below`,
 
   quake: {
     title: (place, scale) => {
@@ -109,18 +111,16 @@ export const en: Texts = {
     moment: (timestamp) => momentFormat.format(timestamp),
     badge: (scale) => en.map.scale(scale).join("").replace("Lower", "-").replace("Upper", "+"),
     legend: "Intensity",
-    coastLegend: "Coasts",
     warningTitle: "Earthquake Early Warning",
     warningActions: ["Protect your head", "Get under a table"],
-    warningLegend: "Red",
     estimatedTime: "Estimated time (JST)",
     serial: (serial) => `Report #${serial}`,
     height: "Highest expected wave",
     issued: "Issued (JST)",
     areaCount: (grade, count) => `${grade}: ${count}`,
     actions: {
-      major: "Evacuate to high ground now",
-      warning: "Evacuate to high ground now",
+      major: "Go to high ground",
+      warning: "Go to high ground",
       watch: "Leave the coast",
       unknown: null
     },
@@ -128,7 +128,7 @@ export const en: Texts = {
       const [, digit = "?", suffix = ""] = /^Intensity (\d) ?(.*)$/.exec(en.scales[scale ?? 0] ?? "") ?? [];
       return [digit, suffix.replace(" or above (estimated)", "")];
     },
-    credit: "Made by PWave from JMA announcements",
+    credit: "Made from JMA announcements",
     testBanner: "TEST: not a real earthquake"
   },
 
@@ -183,6 +183,8 @@ export const en: Texts = {
     issued: (moment) => `Issued ${moment}. Heights and arrival times are estimates.`,
     areaCount: (grade, count) => `${grade} (${count} ${count === 1 ? "area" : "areas"})`,
     others: (count) => ` and ${count} more ${count === 1 ? "area" : "areas"}`,
+    earliest: (arrival) => `Earliest: ${arrival}`,
+    estimates: "Heights and times are estimates",
     height: (value) => {
       const text = value.normalize("NFKC");
       const match = /^([\d.]+)m(超|未満)?$/.exec(text);

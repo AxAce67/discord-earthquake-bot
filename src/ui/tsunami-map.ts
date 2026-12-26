@@ -65,7 +65,7 @@ function drawMap(areas: readonly TsunamiArea[]): string | null {
     `<path d="${path}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
   return (
     drawLand(projection) +
-    paths.map(({ path, grade }) => stroke(path, STYLES[grade].fill, grade === "watch" ? 7 : 10)).join("")
+    paths.map(({ path, grade }) => stroke(path, STYLES[grade].fill, grade === "watch" ? 9 : 13)).join("")
   );
 }
 
@@ -92,21 +92,21 @@ function drawPanel(texts: Texts, { areas, issuedAt }: TsunamiEvent): string {
       })
     ),
     ...(action
-      ? [text(PANEL / 2, 204, fitName(action, PANEL_INNER - 36, 30, 10).size, action, { fill: style.text, bold: true, middle: true })]
+      ? [text(PANEL / 2, 204, fitName(action, PANEL_INNER - 36, 36, 10).size, action, { fill: style.text, bold: true, middle: true })]
       : []),
-    text(32, 286, 21, map.height, { fill: MUTED }),
-    text(32, 336, 44, height ? texts.tsunami.height(height) : texts.unknown, { bold: true }),
-    text(32, 386, 21, map.issued, { fill: MUTED }),
-    text(32, 424, 29, map.moment(issuedAt, true), { bold: true }),
+    text(32, 288, 26, map.height, { fill: MUTED }),
+    text(32, 340, 48, height ? texts.tsunami.height(height) : texts.unknown, { bold: true }),
+    text(32, 392, 26, map.issued, { fill: MUTED }),
+    text(32, 434, 33, map.moment(issuedAt, true), { bold: true }),
     ...counts.flatMap(({ grade, count }, index) => {
-      const y = 488 + index * 42;
+      const y = 496 + index * 44;
       const label = map.areaCount(grades[grade], count);
       return [
         `<rect x="32" y="${y - 21}" width="24" height="24" rx="5" fill="${STYLES[grade].fill}"/>`,
-        text(68, y, fitName(label, PANEL_INNER - 36, 24, 10).size, label, { bold: true })
+        text(68, y, fitName(label, PANEL_INNER - 36, 29, 10).size, label, { bold: true })
       ];
     }),
-    text(32, 641, 17, map.credit, { fill: MUTED })
+    text(32, 646, 20, map.credit, { fill: MUTED })
   ].join("");
 }
 
@@ -121,7 +121,6 @@ export function buildTsunamiMapSvg(tsunami: TsunamiEvent, language: Language): s
     map,
     panel: drawPanel(texts, tsunami),
     legend: {
-      title: texts.map.coastLegend,
       items: GRADES.map((grade) => ({ label: texts.tsunami.grades[grade], ...STYLES[grade], isCurrent: grade === highest }))
     }
   });

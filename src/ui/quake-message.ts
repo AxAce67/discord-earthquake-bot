@@ -15,6 +15,8 @@ import {
 import { getTexts, type Texts } from "./texts/index.js";
 
 const MAX_FELT_AREAS = 5;
+/** Weaker intensities share one line when the map shows them. */
+const SEPARATE_STEPS = 3;
 
 function formatDepth(texts: Texts, depthKm: number | null): string {
   if (depthKm === null) {
@@ -39,15 +41,24 @@ export function formatQuakeDetails(texts: Texts, event: QuakeSummary): string {
   return `${formatMoment(texts, event.occurredAt)}\n${formatMagnitude(texts, event.magnitude)}${texts.dot}${depth}`;
 }
 
-function formatIntensities(texts: Texts, intensities: Record<string, number>): string {
+function formatIntensities(texts: Texts, intensities: Record<string, number>, isShort: boolean): string {
   const byScale = new Map<number, string[]>();
   for (const [prefecture, scale] of Object.entries(intensities)) {
     byScale.set(scale, [...(byScale.get(scale) ?? []), texts.place(prefecture)]);
   }
-  return [...byScale]
-    .sort(([a], [b]) => b - a)
-    .map(([scale, prefectures]) => texts.entry(formatScale(texts, scale), texts.list(prefectures)))
-    .join("\n");
+  const steps = [...byScale].sort(([a], [b]) => b - a);
+  const format = ([scale, places]: [number, string[]]) => texts.entry(formatScale(texts, scale), texts.list(places));
+  if (!isShort || steps.length <= SEPARATE_STEPS + 1) {
+    return steps.map(format).join("\n");
+  }
+  const rest = steps.slice(SEPARATE_STEPS);
+  return [
+    ...steps.slice(0, SEPARATE_STEPS).map(format),
+    texts.entry(
+      texts.orBelow(formatScale(texts, rest[0]?.[0] ?? 0)),
+      texts.list(rest.flatMap(([, places]) => places))
+    )
+  ].join("\n");
 }
 
 function formatWarningAreas(texts: Texts, eew: EewWarning): string {
@@ -95,17 +106,22 @@ function buildPreliminaryMessage(texts: Texts, event: QuakeEvent, hasMap: boolea
     default: {
       const { author, title, advice, estimated, areas, hypocenter, preview } = texts.warning;
       const place = event.eew?.hypocenterName ? texts.place(event.eew.hypocenterName) : null;
+      const warnedAreas = event.eew ? formatWarningAreas(texts, event.eew) : texts.unknown;
+      if (hasMap) {
+        embed
+          .setColor(0xff2800)
+          .setDescription(`**${advice}**\n\n${warnedAreas}`)
+          .setImage(`attachment://${MAP_FILE_NAME}`);
+        return { content: preview(place), embeds: [embed], alt: `${preview(place)}\n${estimated(texts.map.moment(event.occurredAt))}` };
+      }
       embed
         .setAuthor({ name: author(event.eew?.serial ?? null) })
         .setTitle(title)
         .setColor(0xff2800)
         .setDescription(`**${advice}**\n${estimated(moment)}`)
-        .addFields({ name: areas, value: event.eew ? formatWarningAreas(texts, event.eew) : texts.unknown });
+        .addFields({ name: areas, value: warnedAreas });
       if (place) {
         embed.addFields({ name: hypocenter, value: place });
-      }
-      if (hasMap) {
-        embed.setImage(`attachment://${MAP_FILE_NAME}`);
       }
       return { content: preview(place), embeds: [embed] };
     }
@@ -116,6 +132,7 @@ function buildReportMessage(texts: Texts, event: QuakeEvent, hasMap: boolean): N
   const label = texts.quake.reports[event.issueType ?? ""] ?? texts.quake.otherReport;
   const tsunami = texts.quake.tsunami[event.tsunamiStatus ?? ""] ?? texts.quake.unknownTsunami;
   const depth = `${texts.quake.depth} ${formatDepth(texts, event.depthKm)}`;
+  const isTsunamiExpected = event.tsunamiStatus === "Watch" || event.tsunamiStatus === "Warning";
   const lines = [
     tsunami.full,
     formatMoment(texts, event.occurredAt),
@@ -124,13 +141,17 @@ function buildReportMessage(texts: Texts, event: QuakeEvent, hasMap: boolean): N
       : null,
     event.eew && (event.eew.cancelled ? texts.quake.warningCancelled : texts.quake.warningIssued)
   ].filter((line) => line !== null);
-  const intensities = formatIntensities(texts, event.intensities);
+  const intensities = formatIntensities(texts, event.intensities, hasMap);
+  // The rest is on the map or in the content line.
+  const shownLines = hasMap
+    ? [isTsunamiExpected && tsunami.full, event.eew?.cancelled && texts.quake.warningCancelled].filter(Boolean)
+    : lines;
 
   // The content line already works as the headline, so the embed does not repeat it.
   const embed = new EmbedBuilder()
     .setColor(getScaleColor(event.maxIntensity))
     .setDescription(
-      [lines.join("\n"), intensities, `-# ${texts.sources}: ${formatSources(texts, event, hasMap)}`]
+      [shownLines.join("\n"), intensities, `-# ${texts.sources}: ${formatSources(texts, event, hasMap)}`]
         .filter(Boolean)
         .join("\n\n")
     )
@@ -142,10 +163,9 @@ function buildReportMessage(texts: Texts, event: QuakeEvent, hasMap: boolean): N
     embed.setImage(imageUrl);
   }
 
-  return {
-    content: `**${formatQuakeTitle(texts, event)}**\n${texts.label(label, tsunami.short)}`,
-    embeds: [embed]
-  };
+  const content = `**${formatQuakeTitle(texts, event)}**\n${texts.label(label, tsunami.short)}`;
+  const details = `${texts.quake.magnitude} ${formatMagnitude(texts, event.magnitude)}${texts.dot}${depth}`;
+  return { content, embeds: [embed], alt: `${content}\n${details}\n${texts.map.moment(event.occurredAt)}` };
 }
 
 /** `hasMap` says that our own map is attached, which replaces the Yahoo image. */
@@ -174,7 +194,7 @@ export function createTestEvent(language: Language): QuakeEvent {
 
 export function buildTestMessage(event: QuakeEvent, language: Language, hasMap = false): NoticeMessage {
   const texts = getTexts(language);
-  const { embeds } = buildReportMessage(texts, event, hasMap);
+  const { embeds, alt } = buildReportMessage(texts, event, hasMap);
   embeds[0].setTitle(texts.test.title(formatQuakeTitle(texts, event)));
-  return { content: texts.test.preview, embeds };
+  return { content: texts.test.preview, embeds, alt: `${texts.test.preview}\n${alt}` };
 }

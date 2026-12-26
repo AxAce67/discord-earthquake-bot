@@ -51,6 +51,7 @@ export const ja = {
     70: "震度7"
   } as Readonly<Record<number, string>>,
   unknownScale: "震度不明",
+  orBelow: (scale: string) => `${scale}以下`,
 
   quake: {
     title: (place: string | null, scale: string | null) => {
@@ -106,10 +107,8 @@ export const ja = {
     moment: (timestamp: number, isExact = false) => `${momentFormat.format(timestamp)}${isExact ? "" : "ごろ"}`,
     badge: (scale: number) => ja.map.scale(scale).join("").replace("以上", ""),
     legend: "震度",
-    coastLegend: "海岸の色",
     warningTitle: "緊急地震速報",
     warningActions: ["頭を守って", "机の下へ"],
-    warningLegend: "赤い地域",
     estimatedTime: "推定される発生時刻",
     serial: (serial: number) => `第${serial}報`,
     height: "予想される最大の高さ",
@@ -125,7 +124,7 @@ export const ja = {
       const [, digit = "?", suffix = ""] = /^震度(\d)(.*)$/.exec(ja.scales[scale ?? 0] ?? "") ?? [];
       return [digit, suffix.replace("（推定）", "")];
     },
-    credit: "気象庁の発表をもとに PWave が作成",
+    credit: "気象庁の発表をもとに作成",
     testBanner: "テスト　実際の地震ではありません"
   },
 
@@ -179,6 +178,8 @@ export const ja = {
     issued: (moment: string) => `${moment}の発表。予想される高さと到達時刻は目安です。`,
     areaCount: (grade: string, count: number) => `${grade}（${count}地域）`,
     others: (count: number) => `ほか${count}地域`,
+    earliest: (arrival: string) => `早い所で${arrival}`,
+    estimates: "高さと到達時刻は目安です",
     height: (value: string) => value.normalize("NFKC"),
     arrival: ({ time, condition }: TsunamiArrival) => {
       switch (condition) {

@@ -53,17 +53,17 @@ export function buildWarningMapSvg({ eew, occurredAt }: QuakeEvent, language: La
         text(PANEL / 2, (title.lines.length > 1 ? 88 : 110) + index * 46, title.size, line, { bold: true, middle: true })
       ),
       ...map.warningActions.map((line, index) =>
-        text(PANEL / 2, 198 + index * 44, fitName(line, PANEL_INNER - 36, 32, 10).size, line, { bold: true, middle: true })
+        text(PANEL / 2, 198 + index * 44, fitName(line, PANEL_INNER - 36, 38, 10).size, line, { bold: true, middle: true })
       ),
-      text(32, 338, 21, warning.hypocenter, { fill: MUTED }),
+      text(32, 334, 26, warning.hypocenter, { fill: MUTED }),
       ...name.lines.map((line, index) =>
-        text(32, (name.lines.length > 1 ? 372 : 384) + index * 33, name.size, line, { bold: true })
+        text(32, (name.lines.length > 1 ? 370 : 382) + index * 35, name.size, line, { bold: true })
       ),
-      text(32, 456, 21, map.estimatedTime, { fill: MUTED }),
-      text(32, 495, 29, map.moment(occurredAt), { bold: true }),
-      ...(eew.serial ? [text(32, 556, 21, map.serial(eew.serial), { fill: MUTED })] : []),
-      text(32, 641, 17, map.credit, { fill: MUTED })
+      text(32, 460, 26, map.estimatedTime, { fill: MUTED }),
+      text(32, 504, 33, map.moment(occurredAt), { bold: true }),
+      ...(eew.serial ? [text(32, 566, 28, map.serial(eew.serial), { fill: MUTED })] : []),
+      text(32, 646, 20, map.credit, { fill: MUTED })
     ].join(""),
-    legend: { title: map.warningLegend, items: [{ label: warning.areas, ...WARNED, isCurrent: false }] }
+    legend: { items: [{ label: warning.areas, ...WARNED, isCurrent: false }] }
   });
 }

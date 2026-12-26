@@ -41,8 +41,9 @@ interface Reply {
   mentions: boolean;
 }
 
-const mapFiles = (map: Buffer | null, description: string) =>
-  map ? [{ attachment: map, name: MAP_FILE_NAME, description: description.replaceAll("*", "") }] : [];
+const ALT_LIMIT = 1024;
+const mapFiles = (map: Buffer | null, { alt, content }: NoticeMessage) =>
+  map ? [{ attachment: map, name: MAP_FILE_NAME, description: (alt ?? content).replaceAll("*", "").slice(0, ALT_LIMIT) }] : [];
 
 const NO_MENTIONS = { parse: [] };
 
@@ -108,7 +109,7 @@ export class QuakeNotificationService {
     const { drawMap, view } = this.createNotice(event);
     const map = (await drawMap?.(language)) ?? null;
     const { message } = view(language, map);
-    return { ...message, files: mapFiles(map, message.content) };
+    return { ...message, files: mapFiles(map, message) };
   }
 
   private createNotice(event: QuakeEvent): Notice {
@@ -121,7 +122,7 @@ export class QuakeNotificationService {
     const message = buildTestMessage(event, language, map !== null);
     await channel.send({
       ...message,
-      files: mapFiles(map, message.content),
+      files: mapFiles(map, message),
       allowedMentions: NO_MENTIONS
     });
   }
@@ -228,7 +229,7 @@ export class QuakeNotificationService {
     const mentions = !edited && !existing?.mentioned && notice.mentionText(settings) !== null;
     const messageId = edited
       ? existing.messageId
-      : (await channel.send({ ...message, ...withMention(message.content, settings, mentions), files: mapFiles(map, message.content) })).id;
+      : (await channel.send({ ...message, ...withMention(message.content, settings, mentions), files: mapFiles(map, message) })).id;
 
     // A reply already carried the news, so the edit after it only counts for the map.
     this.timings.markPosted(timing, map !== null, isFollowUp || (reply !== null && isSameChannel));
@@ -280,7 +281,7 @@ export class QuakeNotificationService {
         ...withMention(message.content, settings, record.mentioned),
         // Drops the previous map, which is out of date.
         attachments: [],
-        files: mapFiles(map, message.content)
+        files: mapFiles(map, message)
       });
       return true;
     } catch (error) {

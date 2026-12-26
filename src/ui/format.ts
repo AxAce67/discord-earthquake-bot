@@ -5,6 +5,8 @@ import type { Texts } from "./texts/index.js";
 export interface NoticeMessage {
   content: string;
   embeds: [EmbedBuilder];
+  /** Describes the map to screen readers, including what only the map shows. */
+  alt?: string;
 }
 
 export const MAP_FILE_NAME = "map.png";

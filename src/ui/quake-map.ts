@@ -23,7 +23,7 @@ import { getTexts, type Texts } from "./texts/index.js";
 import { buildWarningMapSvg } from "./warning-map.js";
 
 const MARGIN = 65;
-const BADGE_RADIUS = 21;
+const BADGE_RADIUS = 27;
 const MIN_SPAN = 2.4;
 const MAX_SPAN = 17;
 /** In degrees from the main area of a prefecture. The Izu Islands start close to Tokyo. */
@@ -121,7 +121,7 @@ function drawMap(texts: Texts, event: QuakeEvent): string | null {
     const badge = texts.map.badge(scale);
     return style
       ? `<circle cx="${spot.x.toFixed(1)}" cy="${spot.y.toFixed(1)}" r="${BADGE_RADIUS}" fill="${style.fill}" stroke="${style.text}" stroke-width="2.5"/>` +
-          text(Math.round(spot.x), Math.round(spot.y) + 8, badge.length > 1 ? 34 / measure(badge) : 25, badge, { fill: style.text, bold: true, middle: true })
+          text(Math.round(spot.x), Math.round(spot.y) + (badge.length > 1 ? 9 : 12), badge.length > 1 ? 45 / measure(badge) : 33, badge, { fill: style.text, bold: true, middle: true })
       : "";
   });
 
@@ -142,21 +142,21 @@ function drawPanel(texts: Texts, event: QuakeEvent): string {
   const sized = (value: string): number => Math.min(42, 164 / measure(value));
 
   return [
-    `<rect x="32" y="32" width="${PANEL_INNER}" height="232" rx="18" fill="${style.fill}"/>`,
-    text(PANEL / 2, 82, 29, map.maxIntensity, { fill: style.text, bold: true, middle: true }),
-    text(start, 230, 156, digit, { fill: style.text, bold: true }),
-    suffix ? text(start + 96, 230, suffixWidth / measure(suffix), suffix, { fill: style.text, bold: true }) : "",
-    text(32, 314, 21, map.origin, { fill: MUTED }),
+    `<rect x="32" y="32" width="${PANEL_INNER}" height="214" rx="18" fill="${style.fill}"/>`,
+    text(PANEL / 2, 78, 32, map.maxIntensity, { fill: style.text, bold: true, middle: true }),
+    text(start, 220, 150, digit, { fill: style.text, bold: true }),
+    suffix ? text(start + 94, 220, suffixWidth / measure(suffix), suffix, { fill: style.text, bold: true }) : "",
+    text(32, 290, 26, map.origin, { fill: MUTED }),
     ...name.lines.map((line, index) =>
-      text(32, (name.lines.length > 1 ? 346 : 358) + index * 33, name.size, line, { bold: true })
+      text(32, (name.lines.length > 1 ? 324 : 336) + index * 35, name.size, line, { bold: true })
     ),
-    text(32, 422, 21, texts.quake.magnitude, { fill: MUTED }),
-    text(32, 467, sized(magnitude), magnitude, { bold: true }),
-    text(208, 422, 21, texts.quake.depth, { fill: MUTED }),
-    text(208, 467, sized(depth), depth, { bold: true }),
-    text(32, 521, 21, map.time, { fill: MUTED }),
-    text(32, 559, 29, map.moment(event.occurredAt), { bold: true }),
-    text(32, 641, 17, map.credit, { fill: MUTED })
+    text(32, 410, 26, texts.quake.magnitude, { fill: MUTED }),
+    text(32, 458, sized(magnitude), magnitude, { bold: true }),
+    text(208, 410, 26, texts.quake.depth, { fill: MUTED }),
+    text(208, 458, sized(depth), depth, { bold: true }),
+    text(32, 516, 26, map.time, { fill: MUTED }),
+    text(32, 558, 33, map.moment(event.occurredAt), { bold: true }),
+    text(32, 646, 20, map.credit, { fill: MUTED })
   ].join("");
 }
 
