@@ -68,6 +68,7 @@ function mapEvent(row: Record<string, unknown>): QuakeEvent {
     sourcesSeen: parseJson<QuakeSourceName[]>(row.sources_seen, []),
     jmaEventId: toNullableString(row.jma_event_id),
     intensities: parseJson<Record<string, number>>(row.intensities, {}),
+    areaIntensities: parseJson<Record<string, number>>(row.area_intensities, {}),
     eew: parseJson<QuakeEvent["eew"]>(row.eew, null),
     feltAreas: parseJson<string[]>(row.felt_areas, []),
     lastIssuedAt: toNullableNumber(row.last_issued_at),
@@ -245,6 +246,7 @@ export class QuakeEventRepository {
         sources_seen,
         jma_event_id,
         intensities,
+        area_intensities,
         eew,
         eew_event_id,
         felt_areas,
@@ -253,7 +255,7 @@ export class QuakeEventRepository {
         source_url,
         created_at,
         updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         canonical_event_id = excluded.canonical_event_id,
         temporary_event_key = excluded.temporary_event_key,
@@ -272,6 +274,7 @@ export class QuakeEventRepository {
         sources_seen = excluded.sources_seen,
         jma_event_id = excluded.jma_event_id,
         intensities = excluded.intensities,
+        area_intensities = excluded.area_intensities,
         eew = excluded.eew,
         eew_event_id = excluded.eew_event_id,
         felt_areas = excluded.felt_areas,
@@ -298,6 +301,7 @@ export class QuakeEventRepository {
       JSON.stringify(event.sourcesSeen),
       event.jmaEventId,
       JSON.stringify(event.intensities),
+      JSON.stringify(event.areaIntensities),
       event.eew ? JSON.stringify(event.eew) : null,
       event.eew?.eventId ?? null,
       JSON.stringify(event.feltAreas),

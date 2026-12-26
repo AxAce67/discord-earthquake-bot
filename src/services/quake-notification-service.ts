@@ -8,20 +8,25 @@ import { GuildSettingsRepository, QuakeNotificationRepository } from "../storage
 import type { AlertState, GuildQuakeSettings, Language, NotificationRecord, QuakeEvent } from "../types/quake.js";
 import type { TsunamiEvent } from "../types/tsunami.js";
 import type { NoticeMessage } from "../ui/format.js";
-import { buildTestMessage } from "../ui/quake-message.js";
-import { KeyedQueue } from "../utils/async.js";
+import { MAP_FILE_NAME, buildTestMessage, createTestEvent } from "../ui/quake-message.js";
+import { KeyedQueue, resolveWithin } from "../utils/async.js";
 import { DeliveryQueue } from "../utils/delivery-queue.js";
-import { isNotificationChannel, type NotificationChannel } from "./channel-access.js";
+import { canAttachFiles, isNotificationChannel, type NotificationChannel } from "./channel-access.js";
 import { DeliveryFailureReporter } from "./delivery-failure-reporter.js";
-import { createQuakeNotice, createTsunamiNotice, type Notice } from "./notices.js";
+import { createQuakeNotice, createTsunamiNotice, type MapRenderer, type Notice } from "./notices.js";
 
 const DELIVERY_CONCURRENCY = 20;
+/** Updates wait briefly so that text and map change together. */
+const MAP_WAIT_MS = 1500;
+const FOLLOW_UP_MAP_WAIT_MS = 15_000;
 const PRIORITY = { update: 0, first: 1, alert: 2 } as const;
 
 interface Delivery {
   settings: GuildQuakeSettings;
   channelId: string;
   notice: Notice;
+  /** Set when the text is already out and only the map is missing. */
+  isFollowUp?: boolean;
 }
 
 interface Reply {
@@ -29,6 +34,8 @@ interface Reply {
   message: string;
   mentions: boolean;
 }
+
+const mapFiles = (map: Buffer | null) => (map ? [{ attachment: map, name: MAP_FILE_NAME }] : []);
 
 const NO_MENTIONS = { parse: [] };
 
@@ -66,11 +73,12 @@ export class QuakeNotificationService {
     private readonly settings: GuildSettingsRepository,
     private readonly notifications: QuakeNotificationRepository,
     private readonly failures: DeliveryFailureReporter,
+    private readonly renderMap: (event: QuakeEvent, language: Language, isTest?: boolean) => Promise<Buffer | null>,
     private readonly logger: pino.Logger
   ) {}
 
   notify(event: QuakeEvent): Promise<void> {
-    return this.publish(createQuakeNotice(event));
+    return this.publish(createQuakeNotice(event, this.drawSafely));
   }
 
   notifyTsunami(tsunami: TsunamiEvent): Promise<void> {
@@ -82,8 +90,33 @@ export class QuakeNotificationService {
   }
 
   async sendTestNotification(channel: NotificationChannel, language: Language): Promise<void> {
-    await channel.send({ ...buildTestMessage(language), allowedMentions: NO_MENTIONS });
+    const event = createTestEvent(language);
+    const map = canAttachFiles(channel) ? await this.drawSafely(event, language, true) : null;
+    await channel.send({
+      ...buildTestMessage(event, language, map !== null),
+      files: mapFiles(map),
+      allowedMentions: NO_MENTIONS
+    });
   }
+
+  private readonly drawSafely = async (
+    event: QuakeEvent,
+    language: Language,
+    isTest = false
+  ): ReturnType<MapRenderer> => {
+    const startedAt = performance.now();
+    try {
+      const map = await this.renderMap(event, language, isTest);
+      this.logger.info(
+        { eventId: event.id, language, bytes: map?.length ?? 0, ms: Math.round(performance.now() - startedAt) },
+        "Drew quake map"
+      );
+      return map;
+    } catch (error) {
+      this.logger.error({ err: error, eventId: event.id }, "Failed to draw quake map");
+      return null;
+    }
+  };
 
   private publish(notice: Notice): Promise<void> {
     return this.publishQueue.run(notice.id, () => this.enqueue(notice));
@@ -112,20 +145,15 @@ export class QuakeNotificationService {
     }
   }
 
-  private async deliver({ settings, channelId, notice }: Delivery): Promise<void> {
-    const { guildId } = settings;
+  private async deliver(delivery: Delivery): Promise<void> {
+    const { settings, channelId, notice, isFollowUp = false } = delivery;
+    const { guildId, language } = settings;
     const existing = await this.notifications.load(notice.id, guildId);
     if (!existing && !notice.canStart) {
       return;
     }
 
     const reply = existing ? planReply(notice, settings, existing) : null;
-    const { message, fingerprint } = notice.view(settings.language);
-    const isUnchanged = existing?.lastRenderHash === fingerprint;
-    if (isUnchanged && !reply) {
-      return;
-    }
-
     const channel = await this.client.channels.fetch(channelId).catch(() => null);
     if (!isNotificationChannel(channel)) {
       this.logger.warn({ guildId, channelId }, "Configured notification channel is not sendable");
@@ -143,16 +171,26 @@ export class QuakeNotificationService {
       existing.alertState = reply.state;
       existing.mentioned ||= reply.mentions;
       await this.notifications.save(existing);
-      if (isUnchanged) {
-        return;
-      }
     }
 
-    const edited = isSameChannel && (await this.tryEdit(channel, existing, settings, message));
+    const drawing = canAttachFiles(channel) ? notice.drawMap?.(language) : undefined;
+    let map: Buffer | null = null;
+    let isMapLate = false;
+    if (drawing && existing && isSameChannel) {
+      const drawn = await resolveWithin(drawing, isFollowUp ? FOLLOW_UP_MAP_WAIT_MS : MAP_WAIT_MS);
+      map = drawn ?? null;
+      isMapLate = drawn === undefined;
+    }
+    const { message, fingerprint } = notice.view(language, map);
+    if (isSameChannel && existing.lastRenderHash === fingerprint) {
+      return;
+    }
+
+    const edited = isSameChannel && (await this.tryEdit(channel, existing, settings, message, map));
     const mentions = !edited && !existing?.mentioned && notice.mentionText(settings) !== null;
     const messageId = edited
       ? existing.messageId
-      : (await channel.send({ ...message, ...withMention(message.content, settings, mentions) })).id;
+      : (await channel.send({ ...message, ...withMention(message.content, settings, mentions), files: mapFiles(map) })).id;
 
     await this.notifications.save({
       eventId: notice.id,
@@ -167,6 +205,10 @@ export class QuakeNotificationService {
       mentioned: (existing?.mentioned ?? false) || (mentions && settings.mentionRoleId !== null),
       updatedAt: Date.now()
     });
+    if (drawing && !isFollowUp && (!edited || isMapLate)) {
+      // The text never waits for a new post; the map is added right after.
+      this.deliveries.pushIfAbsent(`${notice.id}:${guildId}`, { ...delivery, isFollowUp: true }, PRIORITY.update);
+    }
     if (settings.deliveryFailedAt !== null) {
       await this.settings.clearDeliveryFailure(guildId);
     }
@@ -181,12 +223,16 @@ export class QuakeNotificationService {
     channel: NotificationChannel,
     record: NotificationRecord,
     settings: GuildQuakeSettings,
-    message: NoticeMessage
+    message: NoticeMessage,
+    map: Buffer | null
   ): Promise<boolean> {
     try {
       await channel.messages.edit(record.messageId, {
         ...message,
-        ...withMention(message.content, settings, record.mentioned)
+        ...withMention(message.content, settings, record.mentioned),
+        // Drops the previous map, which is out of date.
+        attachments: [],
+        files: mapFiles(map)
       });
       return true;
     } catch (error) {

@@ -53,6 +53,7 @@ export function quakeEvent(overrides: Partial<QuakeEvent> = {}): QuakeEvent {
     eew: null,
     feltAreas: [],
     intensities: {},
+    areaIntensities: {},
     lastIssuedAt: null,
     imageUrl: null,
     sourceUrl: null,

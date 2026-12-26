@@ -26,6 +26,13 @@ export class DeliveryQueue<T> {
     return this.running.has(key) || this.lanes.some((lane) => lane.jobs.has(key));
   }
 
+  /** Unlike `push`, never replaces a newer value that is already waiting. */
+  pushIfAbsent(key: string, value: T, priority: number): void {
+    if (!this.lanes.some((lane) => lane.jobs.has(key))) {
+      this.push(key, value, priority);
+    }
+  }
+
   push(key: string, value: T, priority: number): void {
     const waiting = this.lanes.find((lane) => lane.jobs.has(key));
     if (waiting && waiting.priority >= priority) {

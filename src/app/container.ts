@@ -14,6 +14,7 @@ import { P2PQuakeHistoryClient } from "../sources/p2pquake-history-client.js";
 import { YahooImageClient } from "../sources/yahoo-image-client.js";
 import { QuakeMergeService } from "../services/quake-merge-service.js";
 import { QuakeNotificationService } from "../services/quake-notification-service.js";
+import { renderQuakeMap } from "../ui/quake-map.js";
 import { QuakeIngestService } from "../services/quake-ingest-service.js";
 import { TsunamiService } from "../services/tsunami-service.js";
 import { DeliveryFailureReporter } from "../services/delivery-failure-reporter.js";
@@ -54,6 +55,7 @@ export async function createAppContainer(): Promise<AppContainer> {
     settings,
     notifications,
     new DeliveryFailureReporter(client, settings, logger.child({ service: "delivery-failure" })),
+    renderQuakeMap,
     logger.child({ service: "notify" })
   );
   const ingestService = new QuakeIngestService(

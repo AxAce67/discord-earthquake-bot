@@ -97,6 +97,21 @@ export const ja = {
     warningCancelled: "緊急地震速報（警報）は取り消されました。"
   },
 
+  map: {
+    maxIntensity: "最大震度",
+    origin: "震源",
+    time: "発生",
+    unknown: "調査中",
+    unknownOrigin: "調査中",
+    moment: (timestamp: number) => `${momentFormat.format(timestamp)}ごろ`,
+    scale: (scale: number | null): [digit: string, suffix: string] => {
+      const [, digit = "?", suffix = ""] = /^震度(\d)(.*)$/.exec(ja.scales[scale ?? 0] ?? "") ?? [];
+      return [digit, suffix.replace("（推定）", "")];
+    },
+    credit: "気象庁の発表をもとに PWave が作成",
+    testBanner: "テスト　実際の地震ではありません"
+  },
+
   shaking: {
     author: "揺れの検知（未確認）",
     title: "地震が発生した可能性があります",

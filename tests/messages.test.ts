@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildHelpEmbed } from "../src/ui/help-embed.js";
-import { buildQuakeMessage, buildTestMessage } from "../src/ui/quake-message.js";
+import { buildQuakeMessage, buildTestMessage, createTestEvent } from "../src/ui/quake-message.js";
 import { buildTsunamiMessage } from "../src/ui/tsunami-message.js";
 import { getTexts } from "../src/ui/texts/index.js";
 import { parseTsunamiAreas } from "../src/domain/tsunami.js";
@@ -41,11 +41,17 @@ describe("buildQuakeMessage", () => {
       tsunamiStatus: "None",
       intensities: { 東京: 30, 神奈川: 45, 千葉: 30 }
     });
-    expect(content).toBe("【震源・震度情報】神奈川県東部で地震　最大震度5弱　津波の心配なし");
+    expect(content).toBe("**神奈川県東部で地震　最大震度5弱**\n【震源・震度情報】津波の心配なし");
     expect(embed.color).toBe(0xffe600);
-    expect(embed.fields?.find(({ name }) => name === "各地の震度")?.value).toBe(
-      "**震度5弱**　神奈川\n**震度3**　東京、千葉"
-    );
+    expect(embed.description).toContain("**震度5弱**　神奈川\n**震度3**　東京、千葉");
+  });
+
+  it("replaces the Yahoo image once our own map is attached", () => {
+    const event = quakeEvent({ imageUrl: "https://yahoo.test/a.png", sourceUrl: "https://yahoo.test/a.html" });
+    const build = (hasMap: boolean) => buildQuakeMessage(event, "ja", hasMap).embeds[0].toJSON();
+    expect(build(false).image?.url).toBe("https://yahoo.test/a.png");
+    expect(build(true).image?.url).toBe("attachment://quake-map.png");
+    expect(JSON.stringify(build(true))).not.toContain("yahoo");
   });
 
   it("never claims there is no tsunami while that is unknown", () => {
@@ -61,7 +67,7 @@ describe("buildQuakeMessage", () => {
   });
 
   it("marks test messages clearly and builds valid embeds", () => {
-    const { content, embeds } = buildTestMessage("ja");
+    const { content, embeds } = buildTestMessage(createTestEvent("ja"), "ja");
     expect(content).toContain("実際の地震ではありません");
     expect(embeds[0].toJSON().title).toContain("【テスト】");
     expect(() => buildHelpEmbed(getTexts("ja")).toJSON()).not.toThrow();
@@ -96,12 +102,12 @@ describe("English display", () => {
       buildQuakeMessage(quakeEvent({ status: "suspected", feltAreas: ["東京"] }), "en"),
       buildTsunamiMessage(wave, "en"),
       buildTsunamiMessage({ ...wave, cancelled: true }, "en"),
-      buildTestMessage("en")
+      buildTestMessage(createTestEvent("en"), "en")
     ];
     for (const { content, embeds } of messages) {
       expect(JSON.stringify([content, embeds[0].toJSON()])).not.toMatch(JAPANESE);
     }
-    expect(messages[0]?.content).toContain("Eastern Kanagawa Prefecture | Max intensity 3 | No tsunami risk");
+    expect(messages[0]?.content).toContain("Eastern Kanagawa Prefecture | Max intensity 3");
     expect(JSON.stringify(messages[3]?.embeds[0].toJSON())).toContain("3 m · Dec 25, 8:40");
   });
 

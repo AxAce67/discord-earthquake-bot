@@ -18,7 +18,7 @@
 - 日本語と英語の表示に対応
 - 選んだ都道府県が揺れたときだけ通知する絞り込み
 - 切断中に届いた情報を再接続時に補完し、P2P地震情報が止まっても気象庁のデータで地震情報を継続
-- 都道府県ごとの震度と、Yahoo!天気・災害の震度分布画像を表示
+- 震度と震源を示す地図を自動で作成し、続報のたびに更新（作れないときは Yahoo!天気・災害の画像を表示）
 - 通知を送れなくなったら、サーバーの所有者に DM で一度だけ知らせる
 
 ## 通知の流れ
@@ -64,7 +64,7 @@ npm run register:commands   # Slash コマンドを登録
 npm run dev
 ```
 
-bot をサーバーに招待するときは、スコープに `bot` と `applications.commands` を選び、「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「メッセージ履歴を読む」の権限を付けてください。招待後、通知したいチャンネルで `/quake setup` を実行します。
+bot をサーバーに招待するときは、スコープに `bot` と `applications.commands` を選び、「チャンネルを見る」「メッセージを送信」「埋め込みリンク」「メッセージ履歴を読む」「ファイルを添付」の権限を付けてください（「ファイルを添付」がないと、自作の地図は表示されません）。招待後、通知したいチャンネルで `/quake setup` を実行します。
 
 ## コマンド
 
@@ -113,4 +113,6 @@ npm start       # ビルド済みの bot を起動
 - [気象庁](https://www.jma.go.jp/bosai/map.html#contents=earthquake_map)（地震情報を加工して表示）
 - [P2P地震情報](https://www.p2pquake.net/)（地震情報、津波予報、緊急地震速報は、気象庁の発表に基づくもの）
 - [気象庁の多言語辞書](https://www.data.jma.go.jp/developer/multilingual.html)（英語の地名と呼びかけ文。一部を加工）
-- [Yahoo!天気・災害](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/)（震度分布画像）
+- [Yahoo!天気・災害](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/)（予備の震度分布画像）
+- [気象庁 予報区等GISデータ](https://www.data.jma.go.jp/developer/gis.html)・[震度観測点一覧](https://www.data.jma.go.jp/eqev/data/intens-st/)（加工して `assets/` に収録。`scripts/build-map-assets.py` で作り直せます）
+- [Noto Sans JP](https://github.com/notofonts/noto-cjk)（地図の文字。SIL Open Font License 1.1）

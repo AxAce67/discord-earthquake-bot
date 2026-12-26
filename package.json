@@ -16,6 +16,7 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "cheerio": "^1.1.2",
     "discord.js": "^14.22.1",
     "pino": "^10.0.0",

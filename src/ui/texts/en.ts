@@ -100,6 +100,21 @@ export const en: Texts = {
     warningCancelled: "The Earthquake Early Warning was cancelled."
   },
 
+  map: {
+    maxIntensity: "Max intensity",
+    origin: "Hypocenter",
+    time: "Time (JST)",
+    unknown: "Pending",
+    unknownOrigin: "Under investigation",
+    moment: (timestamp) => momentFormat.format(timestamp),
+    scale: (scale) => {
+      const [, digit = "?", suffix = ""] = /^Intensity (\d) ?(.*)$/.exec(en.scales[scale ?? 0] ?? "") ?? [];
+      return [digit, suffix.replace(" or above (estimated)", "")];
+    },
+    credit: "Made by PWave from JMA announcements",
+    testBanner: "TEST: not a real earthquake"
+  },
+
   shaking: {
     author: "Shaking detected (unconfirmed)",
     title: "An earthquake may have occurred",

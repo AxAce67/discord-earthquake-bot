@@ -2,6 +2,7 @@ import type { RawP2PQuakeEvent, RawUserquakeEvaluation } from "../types/p2pquake
 import type { GuildQuakeSettings, QuakeEvent, QuakeEventDraft, QuakeSourceName } from "../types/quake.js";
 import { parseP2PQuakeTimestamp } from "../utils/time.js";
 import { PREFECTURES, findPrefecture, isAreaInRegions, listAreaPrefectures } from "./prefectures.js";
+import { summarizeAreaIntensities } from "./seismic-areas.js";
 
 const MIN_AREA_CONFIDENCE = 0.4;
 /** Warnings are issued when intensity 5-lower or more is expected. */
@@ -239,6 +240,7 @@ export function createDraftFromRawP2PQuakeEvent(
     tsunamiStatus: raw.earthquake?.domesticTsunami ?? raw.earthquake?.foreignTsunami ?? null,
     issueType,
     intensities: summarizeIntensities(raw.points ?? []),
+    areaIntensities: summarizeAreaIntensities(raw.points ?? []),
     status: mapDraftStatus(issueType),
     source,
     rawPayload: JSON.stringify(raw)
@@ -269,6 +271,7 @@ export function createPreliminaryEvent(id: string, occurredAt: number, rawPayloa
     eew: null,
     feltAreas: [],
     intensities: {},
+    areaIntensities: {},
     lastIssuedAt: null,
     imageUrl: null,
     sourceUrl: null,

@@ -12,7 +12,7 @@ const follow = (regions: string[], thresholdIntensity = 0): GuildQuakeSettings =
   thresholdIntensity
 });
 const wants = (event: Partial<QuakeEvent>, settings: GuildQuakeSettings) =>
-  createQuakeNotice(quakeEvent(event)).isWanted(settings);
+  createQuakeNotice(quakeEvent(event), async () => null).isWanted(settings);
 
 describe("region filter", () => {
   it("applies the threshold to the selected prefectures only", () => {

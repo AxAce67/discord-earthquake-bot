@@ -71,6 +71,8 @@ export interface QuakeEvent {
   feltAreas: string[];
   /** Maximum intensity per prefecture. */
   intensities: Record<string, number>;
+  /** Maximum intensity per JMA seismic area. Empty when the source only gives prefectures. */
+  areaIntensities: Record<string, number>;
   lastIssuedAt: number | null;
   imageUrl: string | null;
   sourceUrl: string | null;
@@ -107,6 +109,7 @@ export interface QuakeEventDraft {
   tsunamiStatus: string | null;
   issueType: string | null;
   intensities: Record<string, number>;
+  areaIntensities: Record<string, number>;
   status: QuakeEventStatus;
   source: QuakeSourceName;
   rawPayload: string;

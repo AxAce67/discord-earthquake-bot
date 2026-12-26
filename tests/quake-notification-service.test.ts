@@ -13,6 +13,7 @@ function fakeChannel(id: string) {
   let sent = 0;
   return {
     type: ChannelType.GuildText,
+    guild: { members: { me: {} } },
     send: vi.fn(async () => ({ id: `${id}-message-${++sent}` })),
     messages: { edit: vi.fn(async () => undefined) },
     permissionsFor: () => ({ has: () => true })
@@ -24,6 +25,7 @@ describe("QuakeNotificationService", () => {
   let service: QuakeNotificationService;
   let settings: GuildSettingsRepository;
   let isReachable: boolean;
+  const renderMap = vi.fn(async (): Promise<Buffer | null> => null);
   const owner = { send: vi.fn(async () => undefined) };
   const systemChannel = { send: vi.fn(async () => ({})) };
 
@@ -54,6 +56,7 @@ describe("QuakeNotificationService", () => {
     settings = new GuildSettingsRepository(database);
     isReachable = true;
     owner.send.mockClear();
+    renderMap.mockReset().mockResolvedValue(null);
     systemChannel.send.mockClear();
     channels = { a: fakeChannel("a"), b: fakeChannel("b") };
     const guild = {
@@ -72,6 +75,7 @@ describe("QuakeNotificationService", () => {
       settings,
       new QuakeNotificationRepository(database),
       new DeliveryFailureReporter(client, settings, pino({ enabled: false })),
+      renderMap,
       pino({ enabled: false })
     );
     await enable("guild-a", "a");
@@ -91,6 +95,41 @@ describe("QuakeNotificationService", () => {
     await service.idle();
     expect(channels.a!.send).toHaveBeenCalledTimes(1);
     expect(channels.a!.messages.edit).toHaveBeenCalledTimes(1);
+  });
+
+  describe("maps", () => {
+    const felt = { intensities: { 神奈川: 30 } };
+    const edits = () => channels.a!.messages.edit.mock.calls as unknown as [string, { files: { attachment: Buffer }[] }][];
+
+    it("posts the text first, then adds the map", async () => {
+      let finish!: (map: Buffer) => void;
+      renderMap.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+      await service.notify(quakeEvent(felt));
+      await vi.waitFor(() => expect(channels.a!.send).toHaveBeenCalledTimes(1));
+      expect(channels.a!.send).toHaveBeenCalledWith(expect.objectContaining({ files: [] }));
+      finish(Buffer.from("map"));
+      await service.idle();
+      expect(edits()).toHaveLength(1);
+      expect(edits()[0]?.[1].files[0]?.attachment.toString()).toBe("map");
+    });
+
+    it("changes text and map in one edit, and draws once for all servers", async () => {
+      await enable("guild-b", "b");
+      renderMap.mockResolvedValueOnce(Buffer.from("one")).mockResolvedValueOnce(Buffer.from("two"));
+      await notify(quakeEvent(felt));
+      await notify(quakeEvent({ ...felt, magnitude: 4.3 }));
+      expect(renderMap).toHaveBeenCalledTimes(2);
+      expect(edits()).toHaveLength(2);
+      expect(edits()[1]?.[1]).toMatchObject({ attachments: [], files: [{ name: "quake-map.png" }] });
+    });
+
+    it("still delivers the text when drawing fails", async () => {
+      renderMap.mockRejectedValue(new Error("broken"));
+      await notify(quakeEvent(felt));
+      await notify(quakeEvent({ ...felt, magnitude: 4.3 }));
+      expect(channels.a!.send).toHaveBeenCalledTimes(1);
+      expect(edits()).toHaveLength(1);
+    });
   });
 
   it("skips edits when only the update time changed", async () => {

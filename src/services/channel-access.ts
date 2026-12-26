@@ -23,6 +23,12 @@ export function isNotificationChannel(channel: unknown): channel is Notification
   return !!channel && typeof channel === "object" && "type" in channel && types.includes(channel.type);
 }
 
+/** Optional: without it, quakes are still delivered but without our own map. */
+export function canAttachFiles(channel: NotificationChannel): boolean {
+  const me = channel.guild?.members.me;
+  return !!me && channel.permissionsFor(me).has(PermissionFlagsBits.AttachFiles);
+}
+
 export async function checkChannelAccess(guild: Guild, channelId: string): Promise<ChannelAccess> {
   const channel = await guild.channels.fetch(channelId).catch(() => null);
   if (!channel) {

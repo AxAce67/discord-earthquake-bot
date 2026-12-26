@@ -18,7 +18,7 @@ A Discord bot for earthquake and tsunami alerts in Japan. It posts one message p
 - Displays messages in Japanese or English
 - Can notify only when the prefectures you choose are affected
 - Recovers information missed while disconnected, and keeps reporting earthquakes from JMA data if P2PQuake goes down
-- Shows the intensity in each prefecture and the intensity map from Yahoo! JAPAN Weather & Disaster
+- Draws a map of the intensities and hypocenter and updates it with every report (falls back to the Yahoo! JAPAN Weather & Disaster image)
 - Sends the server owner a direct message, once, when alerts can no longer be delivered
 
 ## Notification stages
@@ -64,7 +64,7 @@ npm run register:commands   # Register slash commands
 npm run dev
 ```
 
-Invite the bot with the `bot` and `applications.commands` scopes and these permissions: View Channels, Send Messages, Embed Links and Read Message History. Then run `/quake setup` in the channel that should receive alerts.
+Invite the bot with the `bot` and `applications.commands` scopes and these permissions: View Channels, Send Messages, Embed Links, Read Message History and Attach Files (without Attach Files, our own map is not shown). Then run `/quake setup` in the channel that should receive alerts.
 
 ## Commands
 
@@ -113,4 +113,6 @@ npm start       # Run the compiled bot
 - [Japan Meteorological Agency](https://www.jma.go.jp/bosai/map.html#contents=earthquake_map) (earthquake data, reformatted for display)
 - [P2PQuake](https://www.p2pquake.net/) (earthquake, tsunami and early warning information is based on JMA announcements)
 - [JMA multilingual dictionary](https://www.data.jma.go.jp/developer/multilingual.html) (English place names and safety advice, partly adapted)
-- [Yahoo! JAPAN Weather & Disaster](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/) (intensity maps)
+- [Yahoo! JAPAN Weather & Disaster](https://typhoon.yahoo.co.jp/weather/jp/earthquake/list/) (fallback intensity maps)
+- [JMA GIS data](https://www.data.jma.go.jp/developer/gis.html) and [intensity stations](https://www.data.jma.go.jp/eqev/data/intens-st/) (processed into `assets/`; rebuild with `scripts/build-map-assets.py`)
+- [Noto Sans JP](https://github.com/notofonts/noto-cjk) (map text, SIL Open Font License 1.1)

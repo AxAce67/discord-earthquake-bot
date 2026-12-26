@@ -6,6 +6,7 @@ import type { AlertState, GuildQuakeSettings, Language, QuakeEvent } from "../ty
 import type { TsunamiEvent } from "../types/tsunami.js";
 import type { NoticeMessage } from "../ui/format.js";
 import { buildQuakeMessage, formatQuakeTitle } from "../ui/quake-message.js";
+import { canDrawQuakeMap } from "../ui/quake-map.js";
 import { getTexts } from "../ui/texts/index.js";
 import { buildTsunamiMessage } from "../ui/tsunami-message.js";
 
@@ -13,6 +14,8 @@ export interface Alert {
   state: AlertState;
   message: string;
 }
+
+export type MapRenderer = (event: QuakeEvent, language: Language) => Promise<Buffer | null>;
 
 export interface NoticeView {
   message: NoticeMessage;
@@ -27,7 +30,9 @@ export interface Notice {
   isUrgent: boolean;
   /** False once there is nothing left to tell guilds that never received it. */
   canStart: boolean;
-  view(language: Language): NoticeView;
+  view(language: Language, map?: Buffer | null): NoticeView;
+  /** Null when this kind of notice has no map. A failed drawing resolves to null. */
+  drawMap: ((language: Language) => Promise<Buffer | null>) | null;
   isWanted(settings: GuildQuakeSettings): boolean;
   /** Edits do not ping anyone, so important changes also need a reply. */
   nextAlert(current: AlertState, settings: GuildQuakeSettings): Alert | null;
@@ -37,25 +42,39 @@ export interface Notice {
 }
 
 /** Ignores the timestamp, which changes on every update. */
-function fingerprint({ content, embeds: [embed] }: NoticeMessage): string {
+function fingerprint({ content, embeds: [embed] }: NoticeMessage, map: Buffer | null): string {
   const { timestamp: _timestamp, ...visible } = embed.toJSON();
-  return createHash("sha256").update(JSON.stringify([content, visible])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([content, visible])).update(map ?? "").digest("hex");
 }
 
-function createView(build: (language: Language) => NoticeMessage): Notice["view"] {
-  const views = new Map<Language, NoticeView>();
-  return (language) => {
-    let view = views.get(language);
+function createView(build: (language: Language, hasMap: boolean) => NoticeMessage): Notice["view"] {
+  const views = new Map<string, NoticeView>();
+  return (language, map = null) => {
+    const key = `${language}:${map !== null}`;
+    let view = views.get(key);
     if (!view) {
-      const message = build(language);
-      view = { message, fingerprint: fingerprint(message) };
-      views.set(language, view);
+      const message = build(language, map !== null);
+      view = { message, fingerprint: fingerprint(message, map) };
+      views.set(key, view);
     }
     return view;
   };
 }
 
-export function createQuakeNotice(event: QuakeEvent): Notice {
+/** Draws at most once per language, however many servers use it. */
+function createDrawing(event: QuakeEvent, render: MapRenderer): Notice["drawMap"] {
+  const maps = new Map<Language, Promise<Buffer | null>>();
+  return (language) => {
+    let map = maps.get(language);
+    if (!map) {
+      map = render(event, language);
+      maps.set(language, map);
+    }
+    return map;
+  };
+}
+
+export function createQuakeNotice(event: QuakeEvent, render: MapRenderer): Notice {
   const isWarned = hasActiveWarning(event);
 
   return {
@@ -64,7 +83,8 @@ export function createQuakeNotice(event: QuakeEvent): Notice {
     sourceUrl: event.sourceUrl,
     isUrgent: event.status === "warning",
     canStart: event.status !== "withdrawn" && event.status !== "cancelled",
-    view: createView((language) => buildQuakeMessage(event, language)),
+    view: createView((language, hasMap) => buildQuakeMessage(event, language, hasMap)),
+    drawMap: canDrawQuakeMap(event) ? createDrawing(event, render) : null,
     // Shaking is reported before any intensity is known, so the threshold cannot apply to it.
     isWanted: ({ notifyShaking, regions, thresholdIntensity }) => {
       if (event.status === "suspected") {
@@ -113,6 +133,7 @@ export function createTsunamiNotice(tsunami: TsunamiEvent): Notice {
     isUrgent: !tsunami.cancelled,
     canStart: !tsunami.cancelled,
     view: createView((language) => buildTsunamiMessage(tsunami, language)),
+    drawMap: null,
     isWanted: (settings) => settings.notifyTsunami && areasFor(settings).length > 0,
     nextAlert: (current, settings) => {
       if (tsunami.cancelled) {

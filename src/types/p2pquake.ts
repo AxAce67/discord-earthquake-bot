@@ -27,7 +27,7 @@ export interface RawP2PQuakeEvent {
   time: string;
   issue?: RawP2PQuakeIssue;
   earthquake?: RawP2PQuakeEarthquake;
-  points?: { pref: string; scale: number }[];
+  points?: { pref: string; addr?: string; scale: number }[];
 }
 
 export interface RawEewEvent {

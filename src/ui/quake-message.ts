@@ -13,6 +13,7 @@ import {
 } from "./format.js";
 import { getTexts, type Texts } from "./texts/index.js";
 
+export const MAP_FILE_NAME = "quake-map.png";
 const MAX_FELT_AREAS = 5;
 
 function formatDepth(texts: Texts, depthKm: number | null): string {
@@ -58,12 +59,12 @@ function formatWarningAreas(texts: Texts, eew: EewWarning): string {
   return joinWithinLimit(lines, texts.tsunami.others) || texts.unknown;
 }
 
-function formatSources(texts: Texts, event: QuakeEvent): string {
+function formatSources(texts: Texts, event: QuakeEvent, hasMap: boolean): string {
   const links = [`[${texts.sourceNames.jma}](${JMA_QUAKE_URL})`];
   if (event.sourcesSeen.includes("p2pquake")) {
     links.push(`[${texts.sourceNames.p2pquake}](${P2PQUAKE_URL})`);
   }
-  if (event.sourceUrl) {
+  if (event.sourceUrl && !hasMap) {
     links.push(`[${texts.sourceNames.yahoo}](${event.sourceUrl})`);
   }
   return links.join(texts.dot);
@@ -108,62 +109,69 @@ function buildPreliminaryMessage(texts: Texts, event: QuakeEvent): NoticeMessage
   }
 }
 
-function buildReportMessage(texts: Texts, event: QuakeEvent): NoticeMessage {
-  const title = formatQuakeTitle(texts, event);
+function buildReportMessage(texts: Texts, event: QuakeEvent, hasMap: boolean): NoticeMessage {
   const label = texts.quake.reports[event.issueType ?? ""] ?? texts.quake.otherReport;
   const tsunami = texts.quake.tsunami[event.tsunamiStatus ?? ""] ?? texts.quake.unknownTsunami;
-  const lines = [formatMoment(texts, event.occurredAt), tsunami.full];
-  if (event.eew) {
-    lines.push(event.eew.cancelled ? texts.quake.warningCancelled : texts.quake.warningIssued);
-  }
+  const depth = `${texts.quake.depth} ${formatDepth(texts, event.depthKm)}`;
+  const lines = [
+    tsunami.full,
+    formatMoment(texts, event.occurredAt),
+    event.magnitude !== null || event.depthKm !== null
+      ? `${texts.quake.magnitude} ${formatMagnitude(texts, event.magnitude)}${texts.dot}${depth}`
+      : null,
+    event.eew && (event.eew.cancelled ? texts.quake.warningCancelled : texts.quake.warningIssued)
+  ].filter((line) => line !== null);
+  const intensities = formatIntensities(texts, event.intensities);
 
+  // The content line already works as the headline, so the embed does not repeat it.
   const embed = new EmbedBuilder()
-    .setAuthor({ name: label })
-    .setTitle(title)
     .setColor(getScaleColor(event.maxIntensity))
-    .setDescription(lines.join("\n"))
+    .setDescription(
+      [lines.join("\n"), intensities, `-# ${texts.sources}: ${formatSources(texts, event, hasMap)}`]
+        .filter(Boolean)
+        .join("\n\n")
+    )
     .setFooter({
       text: event.status === "final" ? texts.officialNote : `${texts.updatesNote}${texts.dot}${texts.officialNote}`
     });
-  if (event.magnitude !== null || event.depthKm !== null) {
-    embed.addFields(
-      { name: texts.quake.magnitude, value: formatMagnitude(texts, event.magnitude), inline: true },
-      { name: texts.quake.depth, value: formatDepth(texts, event.depthKm), inline: true }
-    );
-  }
-  const intensities = formatIntensities(texts, event.intensities);
-  if (intensities) {
-    embed.addFields({ name: texts.quake.intensities, value: intensities });
-  }
-  embed.addFields({ name: texts.sources, value: formatSources(texts, event) });
-  if (event.imageUrl) {
-    embed.setImage(event.imageUrl);
+  const imageUrl = hasMap ? `attachment://${MAP_FILE_NAME}` : event.imageUrl;
+  if (imageUrl) {
+    embed.setImage(imageUrl);
   }
 
-  return { content: texts.label(label, `${title}${texts.gap}${tsunami.short}`), embeds: [embed] };
+  return {
+    content: `**${formatQuakeTitle(texts, event)}**\n${texts.label(label, tsunami.short)}`,
+    embeds: [embed]
+  };
 }
 
-export function buildQuakeMessage(event: QuakeEvent, language: Language): NoticeMessage {
+/** `hasMap` says that our own map is attached, which replaces the Yahoo image. */
+export function buildQuakeMessage(event: QuakeEvent, language: Language, hasMap = false): NoticeMessage {
   const texts = getTexts(language);
-  const message = isPreliminary(event) ? buildPreliminaryMessage(texts, event) : buildReportMessage(texts, event);
+  const message = isPreliminary(event) ? buildPreliminaryMessage(texts, event) : buildReportMessage(texts, event, hasMap);
   message.embeds[0].setTimestamp(event.updatedAt);
   return message;
 }
 
-export function buildTestMessage(language: Language): NoticeMessage {
-  const texts = getTexts(language);
-  const message = buildReportMessage(texts, {
+export function createTestEvent(language: Language): QuakeEvent {
+  return {
     ...createPreliminaryEvent("test", Date.now(), "{}"),
-    hypocenterName: texts.test.place,
+    hypocenterName: getTexts(language).test.place,
+    latitude: 35.4,
+    longitude: 139.9,
     depthKm: 10,
     magnitude: 4.2,
     maxIntensity: 30,
     tsunamiStatus: "None",
     issueType: "DetailScale",
     status: "final",
-    intensities: { 東京: 30, 千葉: 20, 神奈川: 20, 埼玉: 10 }
-  });
-  const [embed] = message.embeds;
-  embed.setAuthor({ name: texts.test.author }).setTitle(texts.test.title(embed.data.title ?? ""));
-  return { content: texts.test.preview, embeds: [embed] };
+    intensities: { 埼玉: 10, 千葉: 20, 東京: 30, 神奈川: 20 }
+  };
+}
+
+export function buildTestMessage(event: QuakeEvent, language: Language, hasMap = false): NoticeMessage {
+  const texts = getTexts(language);
+  const { embeds } = buildReportMessage(texts, event, hasMap);
+  embeds[0].setTitle(texts.test.title(formatQuakeTitle(texts, event)));
+  return { content: texts.test.preview, embeds };
 }

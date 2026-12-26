@@ -14,3 +14,16 @@ export class KeyedQueue {
     return result;
   }
 }
+
+/** Resolves to undefined when the task takes longer than the limit. */
+export async function resolveWithin<T>(task: Promise<T>, limitMs: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), limitMs);
+  });
+  try {
+    return await Promise.race([task, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
